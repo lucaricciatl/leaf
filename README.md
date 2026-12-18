@@ -36,8 +36,23 @@ have installed (`latexmk` + `synctex`).
 - SyncTeX inverse: double-click anywhere on the page to jump the editor to the
   source line.
 
+**Settings** (`⌘,` or the gear button)
+- Appearance: Dark / Light / System theme, editor font size, soft-wrap.
+- Compiling: auto-compile on or off, idle delay, open the problems panel on failure.
+- Debug: show or hide the terminal tab.
+- Everything is stored per user and applied live — no restart.
+
+**Terminal** (drawer → Terminal)
+- Runs any command inside the project folder with your login shell, streaming output.
+- Command history with ↑/↓, `⌘.` to stop, quick chips for `latexmk`, build files,
+  `tail` of the log, and opening `.leaf-build` in Finder.
+- This is the place to poke at a failing build: the raw `latexmk`/`pdflatex` output,
+  `aux`/`bbl` state, and exit codes are all visible.
+
 **Project**
-- Native folder picker, recent projects, per-project root document and engine.
+- Open button (⌘O), recent projects, Close Project; unsaved edits are flushed before
+  switching, so nothing is lost when you hop between papers.
+- Per-project root document and engine.
 - Files: create, rename, move to Trash, reveal in Finder; set any `.tex` as root.
 - Outline follows `\input`/`\include`, with word count for the whole document.
 
@@ -52,6 +67,7 @@ have installed (`latexmk` + `synctex`).
 | `⌘⇧N` | New project |
 | `⌘B` | Toggle sidebar |
 | `⌘⇧P` | Toggle PDF pane |
+| `⌘,` | Settings |
 | `⌘F` | Find in file |
 | `⌘` `+` / `−` / wheel | Zoom the PDF |
 
@@ -61,7 +77,7 @@ have installed (`latexmk` + `synctex`).
 npm install
 npm start                 # build + launch
 npm run dev               # esbuild in watch mode (launch Electron separately)
-npm run e2e               # 32 headless assertions against the real window
+npm run e2e               # 42 headless assertions against the real window
 npm run dist              # .dmg + .zip into release/
 ```
 
@@ -72,8 +88,9 @@ npm run dist              # .dmg + .zip into release/
 The end-to-end harness drives the actual UI: it opens a throwaway copy of the
 article template, types, compiles, injects a broken command, asserts the parsed
 error and the click-to-line jump, checks forward/inverse SyncTeX, switches
-engines, drags the gutter, and compiles all five project templates. Results land
-in `$TMPDIR/leaf-e2e/results.json`.
+engines, exercises the settings (theme, font size, auto-compile off), runs shell
+commands in the terminal, switches and closes projects, drags the gutter, and
+compiles all five project templates. Results land in `$TMPDIR/leaf-e2e/results.json`.
 
 ## Notes
 

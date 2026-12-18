@@ -11,6 +11,9 @@
 
   <header id="topbar">
     <div class="tb-left">
+      <button id="btn-open" class="icon-btn" title="Open project (⌘O)">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1.8 4.6c0-.7.6-1.3 1.3-1.3h3l1.3 1.5h5.5c.7 0 1.3.6 1.3 1.3v5.6c0 .7-.6 1.3-1.3 1.3H3.1c-.7 0-1.3-.6-1.3-1.3z"/></svg>
+      </button>
       <button id="btn-sidebar" class="icon-btn" title="Toggle sidebar (⌘B)">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
       </button>
@@ -23,6 +26,9 @@
       <button id="main-chip" class="chip mono hidden" title="Root document — click to change"><span class="rootdot"></span><span id="main-name"></span></button>
     </div>
     <div class="tb-right">
+      <button id="btn-settings" class="icon-btn" title="Settings (⌘,)">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25"><circle cx="8" cy="8" r="2.1"/><path d="M8 1.6v1.5M8 12.9v1.5M1.6 8h1.5M12.9 8h1.5M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M12.5 3.5l-1.1 1.1M4.6 11.4 3.5 12.5"/></svg>
+      </button>
       <div id="sync-chip" class="chip mono hidden" title="SyncTeX: ⌘⇧J jumps to PDF, double-click in the PDF jumps back"><span class="sync-dot"></span>SyncTeX</div>
       <button id="btn-pdf-toggle" class="icon-btn" title="Toggle PDF pane (⌘⇧P)">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.5" y="1.5" width="9" height="12" rx="1.5"/><path d="M5 4.5h4M5 7h4M5 9.5h2.5"/></svg>
@@ -68,6 +74,7 @@
           <div class="seg small" id="drawer-tabs">
             <button class="seg-btn active" data-view="problems">Problems <span id="prob-count" class="pill">0</span></button>
             <button class="seg-btn" data-view="log">Log</button>
+            <button class="seg-btn" data-view="terminal">Terminal</button>
           </div>
           <div class="drawer-actions">
             <button id="btn-copy-log" class="link-btn">Copy</button>
@@ -78,6 +85,21 @@
         </div>
         <div id="problems" class="drawer-body"></div>
         <pre id="log" class="drawer-body mono hidden"></pre>
+        <div id="terminal" class="drawer-body hidden">
+          <div id="term-out" class="term-out mono"></div>
+          <form id="term-form" class="term-line" autocomplete="off">
+            <span class="term-prompt mono" id="term-prompt">$</span>
+            <input id="term-input" class="term-input mono" type="text" spellcheck="false" autocomplete="off"
+                   placeholder="run a command in this project — ↑/↓ history, ⌘. to stop" />
+            <button type="button" id="term-stop" class="term-stop hidden" title="Stop (⌘.)">■</button>
+          </form>
+          <div class="term-quick" id="term-quick">
+            <button class="chip mini" data-cmd="latexmk -pdf -synctex=1 -interaction=nonstopmode -file-line-error">latexmk</button>
+            <button class="chip mini" data-cmd="ls -la .leaf-build">build files</button>
+            <button class="chip mini" data-cmd="tail -n 60 .leaf-build/*.log">tail log</button>
+            <button class="chip mini" data-cmd="open .leaf-build">open build folder</button>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -166,7 +188,7 @@
   <div id="ctxmenu" class="ctxmenu hidden"></div>
 
   <div id="modal-backdrop" class="modal-backdrop hidden">
-    <div class="modal" id="modal-new">
+    <div class="modal hidden" id="modal-new">
       <h2>New Project</h2>
       <label class="field">
         <span>Name</span>
@@ -185,6 +207,71 @@
       <div class="modal-actions">
         <button id="modal-cancel" class="btn">Cancel</button>
         <button id="modal-create" class="btn primary">Choose Location…</button>
+      </div>
+    </div>
+
+    <div class="modal settings hidden" id="modal-settings">
+      <div class="settings-head">
+        <h2>Settings</h2>
+        <button class="icon-btn small" id="settings-close" title="Close">✕</button>
+      </div>
+
+      <div class="set-group">
+        <div class="set-title">Appearance</div>
+        <div class="set-row">
+          <label>Theme</label>
+          <div class="seg" id="set-theme">
+            <button class="seg-btn" data-v="dark">Dark</button>
+            <button class="seg-btn" data-v="light">Light</button>
+            <button class="seg-btn" data-v="system">System</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <label>Editor font size</label>
+          <div class="stepper">
+            <button data-step="-1" aria-label="Smaller">−</button>
+            <span id="set-font-val" class="mono">13</span>
+            <button data-step="1" aria-label="Larger">+</button>
+            <span class="unit">px</span>
+          </div>
+        </div>
+        <div class="set-row">
+          <label>Soft-wrap long lines</label>
+          <button class="switch" id="set-wrap" role="switch" aria-checked="true"><span></span></button>
+        </div>
+      </div>
+
+      <div class="set-group">
+        <div class="set-title">Compiling</div>
+        <div class="set-row">
+          <label>Auto-compile while typing</label>
+          <button class="switch" id="set-autocompile" role="switch"><span></span></button>
+        </div>
+        <div class="set-row">
+          <label>Idle delay</label>
+          <div class="stepper">
+            <input id="set-delay" type="number" min="300" max="5000" step="100" class="num" />
+            <span class="unit">ms</span>
+          </div>
+        </div>
+        <div class="set-row">
+          <label>Open problems when a compile fails</label>
+          <button class="switch" id="set-openonerror" role="switch"><span></span></button>
+        </div>
+      </div>
+
+      <div class="set-group">
+        <div class="set-title">Debug</div>
+        <div class="set-row">
+          <label>Terminal tab in the drawer</label>
+          <button class="switch" id="set-terminal" role="switch"><span></span></button>
+        </div>
+        <p class="set-note">The terminal runs commands inside the project folder with your login shell.</p>
+      </div>
+
+      <div class="modal-actions">
+        <button class="btn" id="settings-reset">Restore defaults</button>
+        <button class="btn primary" id="settings-done">Done</button>
       </div>
     </div>
   </div>

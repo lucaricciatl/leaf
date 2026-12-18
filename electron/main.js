@@ -5,6 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const fss = require('node:fs');
 const { pathToFileURL } = require('node:url');
+const { spawn } = require('node:child_process');
 const tex = require('./texbuild');
 const { scaffold } = require('./scaffold');
 
@@ -48,7 +49,7 @@ const isTextual = (p) => TEXTUAL.has(extOf(p)) || extOf(p) === '';
 
 function safeJoin(root, rel) {
   const abs = path.resolve(root, rel);
-  if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error('path escapes project');
+  if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error('path escapes project: ' + rel);
   return abs;
 }
 
@@ -188,7 +189,7 @@ function createWindow() {
         const out = await win.webContents.executeJavaScript(process.env.LEAF_EVAL, true);
         console.log('[eval]', JSON.stringify(out));
       } catch (e) { console.error('[eval-error]', e && e.message); }
-      setTimeout(() => app.exit(0), 200);
+      if (!process.env.LEAF_EVAL_HOLD) setTimeout(() => app.exit(0), 200);
     });
   }
 
@@ -218,7 +219,10 @@ function buildMenu() {
         { label: 'Save', accelerator: 'CmdOrCtrl+S', click: send('save') },
         { label: 'Compile', accelerator: 'CmdOrCtrl+Return', click: send('compile') },
         { type: 'separator' },
+        { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: send('settings') },
+        { type: 'separator' },
         { label: 'Reveal Build Folder', click: send('reveal-build') },
+        { label: 'Close Project', click: send('close-project') },
         { role: 'close' },
       ],
     },
@@ -257,7 +261,10 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-app.on('before-quit', () => tex.killRunning());
+app.on('before-quit', () => {
+  tex.killRunning();
+  for (const child of terms.values()) { try { process.kill(-child.pid, 'SIGTERM'); } catch (_) {} }
+});
 
 // -------------------------------------------------------------------- IPC --
 ipcMain.handle('state:get', () => ({ ...state, recents: state.recents.filter((p) => fss.existsSync(p)) }));
@@ -356,6 +363,62 @@ ipcMain.handle('shell:reveal', async (_e, { root, rel }) => {
   shell.showItemInFolder(rel ? safeJoin(root, rel) : root);
 });
 ipcMain.handle('shell:open-external', async (_e, { p }) => { await shell.openPath(p); });
+
+// ------------------------------------------------------------- terminal --
+const terms = new Map();
+let termSeq = 0;
+
+ipcMain.handle('term:run', (event, { root, cmd }) => {
+  if (!cmd || !cmd.trim()) return null;
+  const id = 't' + (++termSeq);
+  let child;
+  try {
+    child = spawn('/bin/zsh', ['-lc', cmd], {
+      cwd: root,
+      env: { ...process.env, PATH: tex.texPath(), TERM: 'dumb', NO_COLOR: '1', LANG: process.env.LANG || 'en_US.UTF-8' },
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (err) {
+    return { id, error: String(err) };
+  }
+  terms.set(id, child);
+  const started = Date.now();
+  let buf = '';
+  let timer = null;
+  let bytes = 0;
+  const flush = () => {
+    if (!buf) return;
+    const chunk = buf;
+    buf = '';
+    try { event.sender.send('term:data', { id, chunk }); } catch (_) {}
+  };
+  const onData = (d) => {
+    bytes += d.length;
+    if (bytes > 2_000_000) { try { process.kill(-child.pid, 'SIGTERM'); } catch (_) {} return; }
+    buf += d.toString();
+    if (!timer) timer = setTimeout(() => { timer = null; flush(); }, 45);
+  };
+  child.stdout.on('data', onData);
+  child.stderr.on('data', onData);
+  child.on('error', (err) => {
+    try { event.sender.send('term:data', { id, chunk: String(err) + '\n' }); } catch (_) {}
+  });
+  child.on('close', (code) => {
+    clearTimeout(timer);
+    flush();
+    terms.delete(id);
+    try { event.sender.send('term:exit', { id, code, ms: Date.now() - started }); } catch (_) {}
+  });
+  return { id, cmd, cwd: root };
+});
+
+ipcMain.handle('term:kill', (_e, { id }) => {
+  const child = terms.get(id);
+  if (!child) return false;
+  try { process.kill(-child.pid, 'SIGTERM'); } catch (_) {}
+  return true;
+});
 
 ipcMain.handle('read-image', async (_e, { root, rel }) => {
   const abs = safeJoin(root, rel);

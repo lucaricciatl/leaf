@@ -145,6 +145,87 @@ async function run(win, { project }) {
 
   await js(`(async()=>{const d=window.__leafDebug; try{await d.api.remove(d.S.root,'notes.tex')}catch(e){}; await d.rescan(); return true})()`);
 
+  // -------------------------------------------------------------- settings --
+  const settings = await js(`(async()=>{const d=window.__leafDebug;
+    d.showModal('modal-settings');
+    const shown=!document.getElementById('modal-settings').classList.contains('hidden');
+    document.querySelector('#set-theme [data-v="light"]').click();
+    await new Promise(r=>setTimeout(r,200));
+    const themeAttr=document.documentElement.dataset.theme;
+    const persisted=(await d.api.state.get()).settings.theme;
+    document.querySelector('.stepper [data-step="1"]').click();
+    await new Promise(r=>setTimeout(r,150));
+    const font=getComputedStyle(document.documentElement).getPropertyValue('--editor-font').trim();
+    const cmFont=getComputedStyle(document.querySelector('.cm-scroller')).fontSize;
+    document.querySelector('#set-theme [data-v="dark"]').click();
+    await new Promise(r=>setTimeout(r,100));
+    document.querySelector('.stepper [data-step="-1"]').click();
+    d.hideModals();
+    return {shown,themeAttr,persisted,font,cmFont,restored:document.documentElement.dataset.theme}})()`);
+  add('settings modal opens and applies a light theme', settings.shown && settings.themeAttr === 'light' && settings.persisted === 'light', settings);
+  add('editor font size setting reaches the editor', parseFloat(settings.cmFont) >= 14, settings);
+  add('theme switches back to dark', settings.restored === 'dark', settings);
+
+  const autoOff = await js(`(async()=>{const d=window.__leafDebug;
+    d.patchSettings({autoCompile:false});
+    const before=JSON.stringify(d.S.lastCompile);
+    const v=d.editor.view;
+    v.dispatch({changes:{from:v.state.doc.length,insert:String.fromCharCode(10)+'% autocompile-off'+String.fromCharCode(10)}});
+    await new Promise(r=>setTimeout(r,2600));
+    const after=JSON.stringify(d.S.lastCompile);
+    d.patchSettings({autoCompile:true});
+    return {changed: before!==after, autoCompile:d.S.settings.autoCompile}})()`);
+  add('auto-compile off means typing does not compile', autoOff.changed === false && autoOff.autoCompile === true, autoOff);
+
+  // -------------------------------------------------------------- terminal --
+  const term = await js(`(async()=>{const d=window.__leafDebug;
+    d.openDrawer('terminal');
+    const form=document.getElementById('term-form');
+    const input=document.getElementById('term-input');
+    const run=(cmd)=>{input.value=cmd;form.dispatchEvent(new Event('submit',{cancelable:true,bubbles:true}))};
+    run('echo LEAF_TERM_$((6*7))');
+    await new Promise(r=>setTimeout(r,2600));
+    const out1=document.getElementById('term-out').textContent;
+    run('pwd');
+    await new Promise(r=>setTimeout(r,2200));
+    const out2=document.getElementById('term-out').textContent;
+    run('ls /definitely/not/a/real/path');
+    await new Promise(r=>setTimeout(r,2200));
+    const out3=document.getElementById('term-out').textContent;
+    return {ok42:out2.includes('LEAF_TERM_42'), exit0:out2.includes('[exit 0'),
+            cwd:out2.includes(${JSON.stringify(fixture.split('/').pop())}), badExit:/\[exit [1-9]/.test(out3)}})()`);
+  add('terminal runs a command and prints its output', term.ok42 && term.exit0, term);
+  add('terminal runs inside the project folder', term.cwd === true, term);
+  add('terminal reports a failing exit code', term.badExit === true, term);
+  await sleep(300);
+  await shot('06-terminal');
+
+  // ------------------------------------------------------- project switching --
+  const second = await fs.mkdtemp(path.join(os.tmpdir(), 'leaf-second-'));
+  await scaffold(second, 'report', 'Second Paper');
+  const swap = await js(`(async()=>{const d=window.__leafDebug;
+    await d.openFile('e2e-paper.tex');
+    const v=d.editor.view; const marker='% flush-marker-42';
+    v.dispatch({changes:{from:v.state.doc.length,insert:String.fromCharCode(10)+marker+String.fromCharCode(10)}});
+    await new Promise(r=>setTimeout(r,60));
+    const p=await d.api.openProject(${JSON.stringify(second)});
+    await d.openProject(p);
+    await new Promise(r=>setTimeout(r,700));
+    const saved=await d.api.read(${JSON.stringify(fixture)},'e2e-paper.tex');
+    return {root:d.S.root=== ${JSON.stringify(second)}, tabs:d.S.tabs.length,
+            active:d.S.activeTab, saved:saved.includes(marker), words:d.S.words}})()`);
+  add('switching project loads the other one', swap.root && swap.tabs === 1 && /second/i.test(swap.active || ''), swap);
+  add('unsaved edits are flushed before switching', swap.saved === true, swap);
+
+  const closed = await js(`(async()=>{const d=window.__leafDebug;
+    d.closeProject(); await new Promise(r=>setTimeout(r,300));
+    return {root:d.S.root, empty:document.getElementById('empty').offsetParent!==null, tabs:d.S.tabs.length}})()`);
+  add('close project returns to the welcome screen', closed.root === null && closed.empty === true && closed.tabs === 0, closed);
+
+  await js(`(async()=>{const d=window.__leafDebug;
+    const p=await d.api.openProject(${JSON.stringify(fixture)}); await d.openProject(p);
+    await new Promise(r=>setTimeout(r,1200)); return true})()`);
+
   // ---------------------------------------------------------------- layout --
   await js(`(()=>{document.documentElement.style.setProperty('--side-w','240px');
     window.__leafDebug.S.settings.sideWidth=240;return true})()`);

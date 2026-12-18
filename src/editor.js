@@ -10,7 +10,7 @@ import { Decoration } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 
 // ------------------------------------------------------------------ theme --
-const highlight = HighlightStyle.define([
+const darkHighlight = HighlightStyle.define([
   { tag: t.tagName, color: '#cf9dff' },
   { tag: t.atom, color: '#83e0cb' },
   { tag: t.bracket, color: '#97a1b6' },
@@ -19,6 +19,17 @@ const highlight = HighlightStyle.define([
   { tag: t.string, color: '#b2e394' },
   { tag: t.number, color: '#ffb289' },
   { tag: t.invalid, color: '#ff5f6d', textDecoration: 'underline wavy' },
+]);
+
+const lightHighlight = HighlightStyle.define([
+  { tag: t.tagName, color: '#6d28d9' },
+  { tag: t.atom, color: '#0f766e' },
+  { tag: t.bracket, color: '#64748b' },
+  { tag: t.comment, color: '#8a94a6', fontStyle: 'italic' },
+  { tag: t.keyword, color: '#b45309' },
+  { tag: t.string, color: '#3f6212' },
+  { tag: t.number, color: '#c2410c' },
+  { tag: t.invalid, color: '#dc2626', textDecoration: 'underline wavy' },
 ]);
 
 // -------------------------------------------------------------- commands --
@@ -255,6 +266,8 @@ const tabOut = {
 // ------------------------------------------------------------- editor api --
 export function createEditor(parent, handlers) {
   const themeComp = new Compartment();
+  const syntaxComp = new Compartment();
+  const wrapComp = new Compartment();
   const extensions = [
         lineNumbers(),
         highlightActiveLineGutter(),
@@ -274,11 +287,11 @@ export function createEditor(parent, handlers) {
         autocompletion({ override: [latexCompletions], activateOnTyping: true, icons: false, maxRenderedOptions: 40 }),
         highlightSelectionMatches(),
         search({ top: true }),
-        EditorView.lineWrapping,
+        wrapComp.of(EditorView.lineWrapping),
         flashField,
         themeComp.of(EditorView.theme({}, { dark: true })),
         StreamLanguage.define(stex),
-        syntaxHighlighting(highlight),
+        syntaxComp.of(syntaxHighlighting(darkHighlight)),
         EditorState.tabSize.of(2),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && handlers.onChange) handlers.onChange(u);
@@ -339,7 +352,16 @@ export function createEditor(parent, handlers) {
     },
     focus: () => view.focus(),
     setTheme(mode) {
-      view.dispatch({ effects: themeComp.reconfigure(EditorView.theme({}, { dark: mode === 'dark' })) });
+      const dark = mode !== 'light';
+      view.dispatch({
+        effects: [
+          themeComp.reconfigure(EditorView.theme({}, { dark })),
+          syntaxComp.reconfigure(syntaxHighlighting(dark ? darkHighlight : lightHighlight)),
+        ],
+      });
+    },
+    setWrap(on) {
+      view.dispatch({ effects: wrapComp.reconfigure(on ? EditorView.lineWrapping : []) });
     },
   };
 }

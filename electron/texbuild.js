@@ -198,10 +198,14 @@ async function synctexInverse({ root, pdfRel, page, x, y }) {
     const m3 = raw.match(/^Column:(-?\d+)/); if (m3) Column = +m3[1];
   }
   if (!Input) return null;
-  let rel = Input;
+  let rel = path.normalize(Input).replace(/^\.\//, '');
   if (path.isAbsolute(Input)) {
-    const r = path.relative(root, Input);
-    if (!r.startsWith('..')) rel = r;
+    const candidates = [path.relative(root, Input)];
+    try {
+      candidates.push(path.relative(fss.realpathSync(root), fss.realpathSync(Input)));
+    } catch (_) {}
+    const inside = candidates.find((c) => c && !c.startsWith('..') && !path.isAbsolute(c));
+    rel = inside || path.basename(Input);
   }
   return { file: rel, line: Line, column: Math.max(0, Column) };
 }

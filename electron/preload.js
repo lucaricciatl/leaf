@@ -25,6 +25,12 @@ contextBridge.exposeInMainWorld('leaf', {
   reveal: (root, rel) => ipcRenderer.invoke('shell:reveal', { root, rel }),
   openExternal: (p) => ipcRenderer.invoke('shell:open-external', { p }),
   image: (root, rel) => ipcRenderer.invoke('read-image', { root, rel }),
+  term: {
+    run: (root, cmd) => ipcRenderer.invoke('term:run', { root, cmd }),
+    kill: (id) => ipcRenderer.invoke('term:kill', { id }),
+    onData: (cb) => ipcRenderer.on('term:data', (_e, p) => cb(p)),
+    onExit: (cb) => ipcRenderer.on('term:exit', (_e, p) => cb(p)),
+  },
   onMenu: (cb) => ipcRenderer.on('menu', (_e, ch) => cb(ch)),
   onOpenPath: (cb) => ipcRenderer.on('open-path', (_e, p) => cb(p)),
 });

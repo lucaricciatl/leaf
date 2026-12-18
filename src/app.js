@@ -15,7 +15,10 @@ const S = {
   compiling: false, compileToken: 0, lastCompile: null,
   problems: [], log: '',
   outline: [], labels: [], citations: [], words: 0,
-  settings: { engine: 'auto', autoCompile: true, theme: 'dark' },
+  settings: {
+    engine: 'auto', autoCompile: true, theme: 'dark', autoSave: true,
+    editorFont: 13, wrap: true, compileDelay: 1100, openOnError: true, terminalTab: true,
+  },
   engine: 'auto',
   expanded: new Set(),
   recents: [],
@@ -53,6 +56,34 @@ function toast(msg, ms = 2200) {
   S.timers.toast = setTimeout(() => t.classList.add('hidden'), ms);
 }
 
+// -------------------------------------------------------------- terminal --
+const T = { history: [], idx: -1, active: null };
+
+function termWrite(text, cls) {
+  const out = $('#term-out');
+  if (!out) return;
+  const nearBottom = out.scrollHeight - out.scrollTop - out.clientHeight < 90;
+  const span = document.createElement('span');
+  if (cls) span.className = cls;
+  span.textContent = text;
+  out.appendChild(span);
+  if (out.childNodes.length > 4000) out.textContent = out.textContent.slice(-120000);
+  if (nearBottom) out.scrollTop = out.scrollHeight;
+}
+
+async function termRun(cmd) {
+  if (!cmd || !cmd.trim()) return;
+  if (!S.root) { termWrite('Open a project first.\n', 'meta bad'); return; }
+  termWrite(S.name + ' $ ' + cmd + '\n', 'echo');
+  T.history = [cmd, ...T.history.filter((c) => c !== cmd)].slice(0, 80);
+  T.idx = -1;
+  const res = await api.term.run(S.root, cmd);
+  if (!res) return;
+  if (res.error) { termWrite(res.error + '\n', 'meta bad'); return; }
+  T.active = res.id;
+  $('#term-stop').classList.remove('hidden');
+}
+
 function setStatus(kind, text) {
   const el = $('#sb-status');
   el.className = 'mono ' + kind;
@@ -76,7 +107,7 @@ function debounce(key, ms, fn) {
   const st = await api.state.get();
   S.settings = { ...S.settings, ...(st.settings || {}) };
   S.recents = st.recents || [];
-  applyTheme();
+  applySettings();
   renderRecents();
   wireUI();
   const cli = api.cliPath;
@@ -88,13 +119,50 @@ function debounce(key, ms, fn) {
   try { await editor.view.requestMeasure(); } catch (_) {}
 })();
 
-function applyTheme() {
-  document.documentElement.dataset.theme = S.settings.theme || 'dark';
+function resolvedTheme() {
+  const t = S.settings.theme || 'dark';
+  if (t === 'system') {
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  return t === 'light' ? 'light' : 'dark';
+}
+
+function applySettings() {
+  const theme = resolvedTheme();
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.style.setProperty('--editor-font', (S.settings.editorFont || 13) + 'px');
   document.documentElement.style.setProperty('--pdf-w', (S.settings.pdfWidth || 46) + '%');
   document.documentElement.style.setProperty('--side-w', (S.settings.sideWidth || 234) + 'px');
   if (S.settings.sideCollapsed) $('#app').classList.add('side-collapsed');
   if (S.settings.pdfHidden) $('#app').classList.add('pdf-hidden');
-  editor.setTheme(S.settings.theme || 'dark');
+  editor.setTheme(theme);
+  editor.setWrap(S.settings.wrap !== false);
+  const termBtn = document.querySelector('#drawer-tabs [data-view="terminal"]');
+  if (termBtn) termBtn.classList.toggle('hidden', S.settings.terminalTab === false);
+  syncSettingsUI();
+}
+
+function syncSettingsUI() {
+  const t = S.settings.theme || 'dark';
+  $$('#set-theme .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.v === t));
+  $('#set-font-val').textContent = String(S.settings.editorFont || 13);
+  setSwitch('#set-wrap', S.settings.wrap !== false);
+  setSwitch('#set-autocompile', !!S.settings.autoCompile);
+  setSwitch('#set-openonerror', S.settings.openOnError !== false);
+  setSwitch('#set-terminal', S.settings.terminalTab !== false);
+  $('#set-delay').value = String(S.settings.compileDelay || 1100);
+}
+
+function setSwitch(sel, on) {
+  const el = $(sel);
+  if (!el) return;
+  el.setAttribute('aria-checked', on ? 'true' : 'false');
+}
+
+function patchSettings(patch) {
+  S.settings = { ...S.settings, ...patch };
+  applySettings();
+  api.state.patch({ settings: S.settings });
 }
 
 function showEmpty(on) {
@@ -124,6 +192,7 @@ function renderRecents() {
 // --------------------------------------------------------------- project --
 async function openProject(project) {
   if (!project) return;
+  if (S.root) { try { await saveActive(); } catch (_) {} }
   const gen = ++S.gen;
   S.root = project.root;
   S.name = project.name;
@@ -153,7 +222,7 @@ async function openProject(project) {
   $('#sync-chip').classList.remove('hidden');
   $('#sb-engine').textContent = S.engine;
   $('#sb-engine').classList.remove('hidden');
-  applyTheme();
+  applySettings();
   renderTree();
   renderTabs();
   renderOutline();
@@ -174,6 +243,37 @@ async function openProject(project) {
     else setStatus('good', 'Loaded ' + S.pdfPages + ' page' + (S.pdfPages === 1 ? '' : 's'));
   }
   document.title = S.name + ' — Leaf';
+}
+
+function closeProject() {
+  if (!S.root) return;
+  saveActive();
+  S.gen++;
+  S.root = null; S.name = ''; S.mainFile = null; S.files = []; S.fileList = [];
+  S.tabs = []; S.activeTab = null; S.contents = new Map();
+  S.problems = []; S.log = ''; S.outline = []; S.labels = []; S.citations = []; S.words = 0;
+  S.pdfRel = null; S.pdfPages = 0; S.currentPage = 1;
+  S.swapping = true; editor.resetDoc(''); S.swapping = false;
+  pdf.destroy();
+  $('#pdf-pages').innerHTML = '';
+  $('#pdf-empty').classList.remove('hidden');
+  $('#pg-label').textContent = '– / –';
+  $('#zoom-label').textContent = '100%';
+  $('#main-chip').classList.add('hidden');
+  $('#sync-chip').classList.add('hidden');
+  $('#sb-engine').classList.add('hidden');
+  $('#project-name').textContent = 'No project';
+  $('#tabs').innerHTML = '';
+  $('#tree').innerHTML = '';
+  $('#outline').innerHTML = '';
+  $('#log').textContent = '';
+  $('#term-out').textContent = '';
+  renderProblems();
+  updateStatusFile();
+  setStatus('', 'Ready');
+  showEmpty(true);
+  document.title = 'Leaf';
+  renderRecents();
 }
 
 function flattenFiles(nodes, acc = []) {
@@ -455,7 +555,7 @@ function onDocChanged() {
   S.contents.set(tab.path, tab.text);
   debounce('autosave', 500, saveActive);
   debounce('words', 900, updateCounts);
-  if (S.settings.autoCompile) debounce('compile', 1100, () => compile({ auto: true }));
+  if (S.settings.autoCompile) debounce('compile', S.settings.compileDelay || 1100, () => compile({ auto: true }));
 }
 
 async function saveActive() {
@@ -575,6 +675,8 @@ function setDrawerTab(view) {
   $$('#drawer-tabs .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   $('#problems').classList.toggle('hidden', view !== 'problems');
   $('#log').classList.toggle('hidden', view !== 'log');
+  $('#terminal').classList.toggle('hidden', view !== 'terminal');
+  if (view === 'terminal') setTimeout(() => $('#term-input').focus(), 40);
 }
 function toggleDrawer() {
   $('#drawer').classList.toggle('collapsed');
@@ -618,7 +720,7 @@ async function compile({ auto = false, first = false } = {}) {
   const secs = ((performance.now() - t0) / 1000).toFixed(1);
   if (errs) {
     setStatus('bad', `Failed in ${secs}s`);
-    if (!auto || first) openDrawer('problems');
+    if ((!auto || first) && S.settings.openOnError !== false) openDrawer('problems');
   } else if (res.ok) {
     setStatus('good', `Compiled in ${secs}s · ${S.pdfPages} page${S.pdfPages === 1 ? '' : 's'}`);
   } else {
@@ -796,14 +898,14 @@ function wireUI() {
   $$('#template-grid .tpl').forEach((b) => b.addEventListener('click', () => {
     $$('#template-grid .tpl').forEach((x) => x.classList.toggle('active', x === b));
   }));
-  $('#modal-cancel').addEventListener('click', () => $('#modal-backdrop').classList.add('hidden'));
+  $('#modal-cancel').addEventListener('click', hideModals);
   $('#modal-backdrop').addEventListener('mousedown', (e) => {
-    if (e.target === $('#modal-backdrop')) $('#modal-backdrop').classList.add('hidden');
+    if (e.target === $('#modal-backdrop')) hideModals();
   });
   $('#modal-create').addEventListener('click', async () => {
     const name = ($('#new-name').value || 'Untitled').trim();
     const tpl = ($('#template-grid .tpl.active') || {}).dataset?.tpl || 'article';
-    $('#modal-backdrop').classList.add('hidden');
+    hideModals();
     const project = await api.newDialog({ name, template: tpl });
     if (project) { S.recents = [project.root, ...S.recents.filter((p) => p !== project.root)]; renderRecents(); openProject(project); }
   });
@@ -818,7 +920,69 @@ function wireUI() {
     } catch (e) { toast('Cannot open: ' + e.message); }
   });
 
+  $('#btn-open').addEventListener('click', pickProject);
+  $('#btn-settings').addEventListener('click', () => showModal('modal-settings'));
+  $('#settings-close').addEventListener('click', hideModals);
+  $('#settings-done').addEventListener('click', hideModals);
+  $('#settings-reset').addEventListener('click', () => patchSettings({
+    theme: 'dark', editorFont: 13, wrap: true, autoCompile: true,
+    compileDelay: 1100, openOnError: true, terminalTab: true,
+  }));
+  $$('#set-theme .seg-btn').forEach((b) => b.addEventListener('click', () => patchSettings({ theme: b.dataset.v })));
+  $$('.stepper [data-step]').forEach((b) => b.addEventListener('click', () => {
+    const next = Math.max(10, Math.min(20, (S.settings.editorFont || 13) + Number(b.dataset.step)));
+    patchSettings({ editorFont: next });
+  }));
+  $('#set-wrap').addEventListener('click', () => patchSettings({ wrap: S.settings.wrap === false }));
+  $('#set-autocompile').addEventListener('click', () => patchSettings({ autoCompile: !S.settings.autoCompile }));
+  $('#set-openonerror').addEventListener('click', () => patchSettings({ openOnError: S.settings.openOnError === false }));
+  $('#set-terminal').addEventListener('click', () => patchSettings({ terminalTab: S.settings.terminalTab === false }));
+  $('#set-delay').addEventListener('change', (e) => {
+    const v = Math.max(300, Math.min(5000, Number(e.target.value) || 1100));
+    patchSettings({ compileDelay: v });
+  });
+  if (window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      if (S.settings.theme === 'system') applySettings();
+    });
+  }
+
+  api.term.onData(({ chunk }) => termWrite(chunk));
+  api.term.onExit(({ code, ms }) => {
+    T.active = null;
+    $('#term-stop').classList.add('hidden');
+    termWrite(`[exit ${code} · ${(ms / 1000).toFixed(1)}s]\n`, code === 0 ? 'meta' : 'meta bad');
+  });
+  $('#term-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = $('#term-input');
+    const cmd = input.value;
+    input.value = '';
+    termRun(cmd);
+  });
+  $('#term-input').addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!T.history.length) return;
+      T.idx = Math.min(T.history.length - 1, T.idx + 1);
+      e.target.value = T.history[T.idx];
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      T.idx = Math.max(-1, T.idx - 1);
+      e.target.value = T.idx < 0 ? '' : T.history[T.idx];
+    } else if (e.key === 'Escape') {
+      e.target.blur();
+    }
+  });
+  $('#term-stop').addEventListener('click', () => { if (T.active) api.term.kill(T.active); });
+  $('#term-quick').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cmd]');
+    if (b) termRun(b.dataset.cmd);
+  });
+
   api.onMenu((ch) => {
+    if (ch === 'settings') showModal('modal-settings');
+    if (ch === 'close-project') closeProject();
     if (ch === 'open-project') pickProject();
     if (ch === 'new-project') openNewModal();
     if (ch === 'save') saveActive().then(() => toast('Saved'));
@@ -831,7 +995,7 @@ function wireUI() {
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       hideMenu();
-      $('#modal-backdrop').classList.add('hidden');
+      hideModals();
       if (!$('#drawer').classList.contains('collapsed')) { /* keep drawer */ }
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j' && e.shiftKey) { e.preventDefault(); forwardSync(); }
@@ -883,13 +1047,18 @@ function togglePdf() {
   if (!S.settings.pdfHidden) setTimeout(() => { pdf.refit(); updatePdfMeta(); }, 30);
 }
 
-function openNewModal() {
+function showModal(id) {
   $('#modal-backdrop').classList.remove('hidden');
-  const inp = $('#new-name');
-  inp.value = 'Untitled';
-  inp.focus();
-  inp.select();
+  $$('#modal-backdrop .modal').forEach((m) => m.classList.toggle('hidden', m.id !== id));
+  if (id === 'modal-new') {
+    const inp = $('#new-name');
+    inp.value = 'Untitled';
+    inp.focus();
+    inp.select();
+  }
 }
+function hideModals() { $('#modal-backdrop').classList.add('hidden'); }
+function openNewModal() { showModal('modal-new'); }
 
 async function pickProject() {
   try {
@@ -906,5 +1075,6 @@ async function pickProject() {
 window.__leafDebug = {
   S, editor, pdf, api, compile, openFile, forwardSync, inverseSync, setEngine,
   saveActive, refreshSymbols, openDrawer, setDrawerTab, showTreeMenu,
-  rescan, openNewModal, toast, openProject,
+  rescan, openNewModal, toast, openProject, closeProject, applySettings,
+  patchSettings, termRun, showModal, hideModals,
 };
