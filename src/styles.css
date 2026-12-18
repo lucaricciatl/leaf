@@ -212,7 +212,7 @@ button { font-family: inherit; font-size: inherit; color: inherit; background: n
 /* ---------------------------------------------------------------- editor */
 .cm-editor { height: 100%; background: var(--bg); }
 .cm-editor.cm-focused { outline: none; }
-.cm-scroller { font-family: var(--mono) !important; font-size: var(--editor-font, 13px); line-height: 1.62; }
+.cm-scroller { font-family: var(--mono) !important; font-size: var(--editor-font, 13px); line-height: var(--editor-lh, 1.62); }
 .cm-content { padding: 14px 0 45vh; caret-color: var(--accent); }
 .cm-line { padding: 0 18px 0 6px; }
 .cm-gutters {
@@ -457,3 +457,55 @@ kbd {
 .term-quick { display: flex; gap: 6px; padding: 2px 8px 2px; flex-wrap: wrap; }
 .chip.mini { height: 20px; font-size: 10.5px; padding: 0 8px; border-radius: 6px; background: var(--panel-2); color: var(--muted); }
 .chip.mini:hover { color: var(--text); border-color: #2f3644; }
+
+/* ------------------------------------------------------------- accents -- */
+:root[data-accent="violet"] { --accent: #8b7cff; --accent-soft: rgba(139,124,255,.14); }
+:root[data-accent="teal"]   { --accent: #2fb894; --accent-soft: rgba(47,184,148,.16); }
+:root[data-accent="blue"]   { --accent: #4b8dff; --accent-soft: rgba(75,141,255,.15); }
+:root[data-accent="amber"]  { --accent: #e0921f; --accent-soft: rgba(224,146,31,.16); }
+:root[data-accent="rose"]   { --accent: #f0559b; --accent-soft: rgba(240,85,155,.15); }
+
+.swatches { display: flex; gap: 7px; }
+.swatch { width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent; box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); }
+.swatch[data-v="violet"] { background: #8b7cff; }
+.swatch[data-v="teal"]   { background: #2fb894; }
+.swatch[data-v="blue"]   { background: #4b8dff; }
+.swatch[data-v="amber"]  { background: #e0921f; }
+.swatch[data-v="rose"]   { background: #f0559b; }
+.swatch.active { border-color: var(--text); transform: scale(1.08); }
+
+/* --------------------------------------------------------- comment marks -- */
+.cm-has-comment { box-shadow: inset 2px 0 0 var(--warn); background: rgba(255,180,84,.055); }
+[data-theme="light"] .cm-has-comment { background: rgba(224,146,31,.08); }
+
+/* -------------------------------------------------------------- notes ----- */
+.notes-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 8px; color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .8px; }
+.note-item { display: flex; gap: 8px; padding: 8px; border-radius: 8px; cursor: pointer; align-items: flex-start; }
+.note-item:hover { background: var(--panel-2); }
+.note-item.active { background: var(--accent-soft); }
+.note-body { min-width: 0; flex: 1; }
+.note-text { font-size: 12px; color: var(--text-dim); line-height: 1.45; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.note-meta { font-family: var(--mono); font-size: 10px; color: var(--muted); margin-top: 3px; }
+.note-del { width: 18px; height: 18px; border-radius: 5px; color: var(--muted); opacity: 0; flex: none; }
+.note-item:hover .note-del { opacity: 1; }
+.note-del:hover { background: rgba(255,95,109,.15); color: var(--error); }
+
+/* ------------------------------------------------------------ packages ---- */
+.pkg-search {
+  width: 100%; height: 34px; margin: 4px 0 10px; padding: 0 11px; border-radius: 8px;
+  background: var(--bg); border: 1px solid var(--line); color: var(--text); outline: none; font-size: 13px;
+}
+.pkg-search:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.pkg-list { max-height: 46vh; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.pkg-item { display: flex; align-items: center; gap: 10px; padding: 8px 9px; border-radius: 8px; }
+.pkg-item:hover { background: var(--panel-2); }
+.pkg-main { flex: 1; min-width: 0; }
+.pkg-name { font-family: var(--mono); font-size: 12px; color: var(--text); }
+.pkg-desc { font-size: 11px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pkg-tag { font-size: 9.5px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); border: 1px solid var(--line); padding: 1px 5px; border-radius: 5px; flex: none; }
+.pkg-added { font-size: 10.5px; color: var(--accent-2); flex: none; }
+.ta {
+  width: 100%; padding: 9px 11px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line);
+  color: var(--text); font-size: 13px; font-family: inherit; line-height: 1.5; resize: vertical; outline: none; user-select: text;
+}
+.ta:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }

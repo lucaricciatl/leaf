@@ -233,6 +233,75 @@ async function run(win, { project }) {
     const p=await d.api.openProject(${JSON.stringify(fixture)}); await d.openProject(p);
     await new Promise(r=>setTimeout(r,1200)); return true})()`);
 
+  // ---------------------------------------------------------- appearance --
+  const look = await js(`(async()=>{const d=window.__leafDebug;
+    d.showModal('modal-settings');
+    document.querySelector('#set-accent .swatch[data-v="teal"]').click();
+    document.querySelector('#set-lineheight .seg-btn[data-v="1.85"]').click();
+    document.getElementById('set-linenumbers').click();
+    await new Promise(r=>setTimeout(r,300));
+    const st=(await d.api.state.get()).settings;
+    const out={accent:document.documentElement.dataset.accent,
+               lh:getComputedStyle(document.documentElement).getPropertyValue('--editor-lh').trim(),
+               gutters:document.querySelectorAll('.cm-lineNumbers').length,
+               persisted:{accent:st.accent,lh:st.lineHeight,nums:st.lineNumbers}};
+    document.querySelector('#set-accent .swatch[data-v="violet"]').click();
+    document.querySelector('#set-lineheight .seg-btn[data-v="1.62"]').click();
+    document.getElementById('set-linenumbers').click();
+    d.hideModals();
+    return out})()`);
+  add('appearance: accent colour applies and persists', look.accent === 'teal' && look.persisted.accent === 'teal', look);
+  add('appearance: line height and line-number toggle apply', look.lh === '1.85' && look.gutters === 0 && look.persisted.nums === false, look);
+
+  const presets = await js(`(async()=>{const d=window.__leafDebug;
+    d.showModal('modal-settings');
+    const click=(v)=>document.querySelector('#set-auto .seg-btn[data-v="'+v+'"]').click();
+    click('400'); await new Promise(r=>setTimeout(r,200));
+    const fast={auto:d.S.settings.autoCompile,delay:d.S.settings.compileDelay};
+    click('off'); await new Promise(r=>setTimeout(r,200));
+    const off={auto:d.S.settings.autoCompile};
+    click('1100'); await new Promise(r=>setTimeout(r,200));
+    const bal={auto:d.S.settings.autoCompile,delay:d.S.settings.compileDelay};
+    d.hideModals(); return {fast,off,bal}})()`);
+  add('auto-compile presets control on/off and delay', presets.fast.auto === true && presets.fast.delay === 400 && presets.off.auto === false && presets.bal.delay === 1100, presets);
+
+  // ------------------------------------------------------------- packages --
+  const pkg = await js(`(async()=>{const d=window.__leafDebug;
+    const ok=await d.addPackage('siunitx');
+    const text=await d.api.read(d.S.root,d.S.mainFile);
+    const again=await d.addPackage('siunitx');
+    return {ok, has:text.indexOf('{siunitx}')>=0, again}})()`);
+  add('package manager writes \\usepackage into the preamble', pkg.ok === true && pkg.has === true && pkg.again === false, pkg);
+  await waitFor('!window.__leafDebug.S.compiling', 30000);
+
+  // ---------------------------------------------------------- margin note --
+  const note = await js(`(async()=>{const d=window.__leafDebug;
+    const line=(d.S.outline[0]||{line:12}).line+1;
+    d.editor.jumpTo(line,1);
+    const ok=d.insertMarginNote('needs a citation');
+    await new Promise(r=>setTimeout(r,300));
+    const text=d.editor.getDoc();
+    return {ok, has:text.indexOf(String.fromCharCode(92)+'marginpar{')>=0 && text.indexOf('needs a citation')>=0}})()`);
+  add('margin note inserts \\marginpar at the cursor line', note.ok === true && note.has === true, note);
+
+  // -------------------------------------------------------------- comments --
+  const cmt = await js(`(async()=>{const d=window.__leafDebug;
+    const ok=await d.addCommentAt('check this number', d.S.activeTab, 12, '');
+    await new Promise(r=>setTimeout(r,300));
+    const parsed=JSON.parse(await d.api.read(d.S.root,'.leaf-comments.json'));
+    return {ok, threads:parsed.threads.length, text:parsed.threads[0]&&parsed.threads[0].text,
+            marks:document.querySelectorAll('.cm-has-comment').length,
+            list:document.querySelectorAll('#notes-list .note-item').length}})()`);
+  add('comments persist to .leaf-comments.json with a gutter mark', cmt.ok === true && cmt.threads === 1 && cmt.marks >= 1 && cmt.list === 1, cmt);
+
+  const persist = await js(`(async()=>{const d=window.__leafDebug;
+    const p=await d.api.openProject(${JSON.stringify(fixture)}); await d.openProject(p);
+    await new Promise(r=>setTimeout(r,900));
+    return {threads:d.S.comments.length, marks:document.querySelectorAll('.cm-has-comment').length}})()`);
+  add('comments survive reopening the project', persist.threads === 1 && persist.marks >= 1, persist);
+
+  await shot('07-notes');
+
   // ---------------------------------------------------------------- layout --
   await js(`(()=>{document.documentElement.style.setProperty('--side-w','240px');
     window.__leafDebug.S.settings.sideWidth=240;return true})()`);

@@ -49,6 +49,7 @@
         <div class="seg" id="side-tabs">
           <button class="seg-btn active" data-view="files">Files</button>
           <button class="seg-btn" data-view="outline">Outline</button>
+          <button class="seg-btn" data-view="notes">Notes</button>
         </div>
         <button id="btn-tree-refresh" class="icon-btn small" title="Refresh file list">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.7"/><path d="M13.4 2v3.2H10"/></svg>
@@ -56,6 +57,13 @@
       </div>
       <div id="tree" class="side-body"></div>
       <div id="outline" class="side-body hidden"></div>
+      <div id="notes" class="side-body hidden">
+        <div class="notes-head">
+          <span>Review comments</span>
+          <button id="btn-add-comment" class="link-btn">Add</button>
+        </div>
+        <div id="notes-list"></div>
+      </div>
       <div class="side-foot">
         <span id="side-stats" class="mono"></span>
         <button id="btn-new-file" class="icon-btn small" title="New file">
@@ -210,6 +218,42 @@
       </div>
     </div>
 
+    <div class="modal hidden" id="modal-package">
+      <div class="settings-head">
+        <h2>Add a LaTeX package</h2>
+        <button class="icon-btn small" data-close title="Close">✕</button>
+      </div>
+      <input id="pkg-search" class="pkg-search" placeholder="Search — or type any package name and press ⏎" spellcheck="false" />
+      <div id="pkg-list" class="pkg-list"></div>
+      <p class="set-note" id="pkg-note">Added to the preamble of the root document, before \\begin{document}.</p>
+    </div>
+
+    <div class="modal hidden" id="modal-note">
+      <div class="settings-head">
+        <h2>Margin note</h2>
+        <button class="icon-btn small" data-close title="Close">✕</button>
+      </div>
+      <label class="field"><span>Note text</span><textarea id="note-text" rows="3" class="ta"></textarea></label>
+      <p class="set-note" id="note-target">Inserted at the cursor as \\marginpar{…}.</p>
+      <div class="modal-actions">
+        <button class="btn" data-close>Cancel</button>
+        <button class="btn primary" id="note-insert">Insert note</button>
+      </div>
+    </div>
+
+    <div class="modal hidden" id="modal-comment">
+      <div class="settings-head">
+        <h2>Comment</h2>
+        <button class="icon-btn small" data-close title="Close">✕</button>
+      </div>
+      <label class="field"><span id="comment-target">on this line</span><textarea id="comment-text" rows="4" class="ta"></textarea></label>
+      <p class="set-note">Comments live in <span class="mono">.leaf-comments.json</span> next to your project — they never compile into the PDF.</p>
+      <div class="modal-actions">
+        <button class="btn" data-close>Cancel</button>
+        <button class="btn primary" id="comment-add">Add comment</button>
+      </div>
+    </div>
+
     <div class="modal settings hidden" id="modal-settings">
       <div class="settings-head">
         <h2>Settings</h2>
@@ -236,6 +280,28 @@
           </div>
         </div>
         <div class="set-row">
+          <label>Accent colour</label>
+          <div class="swatches" id="set-accent">
+            <button class="swatch" data-v="violet" title="Violet"></button>
+            <button class="swatch" data-v="teal" title="Teal"></button>
+            <button class="swatch" data-v="blue" title="Blue"></button>
+            <button class="swatch" data-v="amber" title="Amber"></button>
+            <button class="swatch" data-v="rose" title="Rose"></button>
+          </div>
+        </div>
+        <div class="set-row">
+          <label>Line height</label>
+          <div class="seg" id="set-lineheight">
+            <button class="seg-btn" data-v="1.45">Compact</button>
+            <button class="seg-btn" data-v="1.62">Normal</button>
+            <button class="seg-btn" data-v="1.85">Relaxed</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <label>Line numbers</label>
+          <button class="switch" id="set-linenumbers" role="switch" aria-checked="true"><span></span></button>
+        </div>
+        <div class="set-row">
           <label>Soft-wrap long lines</label>
           <button class="switch" id="set-wrap" role="switch" aria-checked="true"><span></span></button>
         </div>
@@ -245,10 +311,15 @@
         <div class="set-title">Compiling</div>
         <div class="set-row">
           <label>Auto-compile while typing</label>
-          <button class="switch" id="set-autocompile" role="switch"><span></span></button>
+          <div class="seg" id="set-auto">
+            <button class="seg-btn" data-v="off">Off</button>
+            <button class="seg-btn" data-v="400">Fast</button>
+            <button class="seg-btn" data-v="1100">Balanced</button>
+            <button class="seg-btn" data-v="2000">Slow</button>
+          </div>
         </div>
         <div class="set-row">
-          <label>Idle delay</label>
+          <label>Custom idle delay</label>
           <div class="stepper">
             <input id="set-delay" type="number" min="300" max="5000" step="100" class="num" />
             <span class="unit">ms</span>

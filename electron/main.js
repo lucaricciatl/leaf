@@ -228,6 +228,15 @@ function buildMenu() {
     },
     { role: 'editMenu' },
     {
+      label: 'Insert',
+      submenu: [
+        { label: 'Margin Note…', accelerator: 'CmdOrCtrl+Alt+M', click: send('insert-note') },
+        { label: 'Comment…', accelerator: 'CmdOrCtrl+Alt+C', click: send('add-comment') },
+        { type: 'separator' },
+        { label: 'LaTeX Package…', accelerator: 'CmdOrCtrl+Alt+P', click: send('add-package') },
+      ],
+    },
+    {
       label: 'View',
       submenu: [
         { label: 'Toggle Sidebar', accelerator: 'CmdOrCtrl+B', click: send('toggle-sidebar') },

@@ -1,6 +1,6 @@
 // CodeMirror 6 LaTeX editor: syntax, TeX-aware editing, completions, sync hooks.
 import { EditorView, keymap, drawSelection, highlightActiveLine, highlightActiveLineGutter, lineNumbers, highlightSpecialChars, dropCursor } from '@codemirror/view';
-import { EditorState, Compartment, StateEffect, StateField } from '@codemirror/state';
+import { EditorState, Compartment, StateEffect, StateField, RangeSetBuilder } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { StreamLanguage, syntaxHighlighting, HighlightStyle, bracketMatching, foldGutter, foldKeymap, indentOnInput } from '@codemirror/language';
 import { stex } from '@codemirror/legacy-modes/mode/stex';
@@ -146,6 +146,27 @@ const ENVS = ['document', 'abstract', 'equation', 'equation*', 'align', 'align*'
 
 export const envCompletion = (env) => ({ label: '\\begin{' + env + '}', detail: 'env', type: 'type', apply: snippet('\\begin{' + env + '}\n\t${0}\n\\end{' + env + '}') });
 
+// --------------------------------------------------------- comment marks --
+const setCommentLines = StateEffect.define();
+const commentField = StateField.define({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    deco = deco.map(tr.changes);
+    for (const e of tr.effects) {
+      if (!e.is(setCommentLines)) continue;
+      const rows = [...e.value].filter((n) => n >= 1 && n <= tr.state.doc.lines).sort((a, b) => a - b);
+      const b = new RangeSetBuilder();
+      for (const n of rows) {
+        const line = tr.state.doc.line(n);
+        b.add(line.from, line.from, Decoration.line({ class: 'cm-has-comment' }));
+      }
+      deco = b.finish();
+    }
+    return deco;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
 // ---------------------------------------------------------- flash effect --
 const flash = StateEffect.define();
 const flashClear = StateEffect.define();
@@ -268,9 +289,9 @@ export function createEditor(parent, handlers) {
   const themeComp = new Compartment();
   const syntaxComp = new Compartment();
   const wrapComp = new Compartment();
+  const gutterComp = new Compartment();
   const extensions = [
-        lineNumbers(),
-        highlightActiveLineGutter(),
+        gutterComp.of([lineNumbers(), highlightActiveLineGutter()]),
         highlightSpecialChars(),
         history(),
         drawSelection(),
@@ -289,6 +310,7 @@ export function createEditor(parent, handlers) {
         search({ top: true }),
         wrapComp.of(EditorView.lineWrapping),
         flashField,
+        commentField,
         themeComp.of(EditorView.theme({}, { dark: true })),
         StreamLanguage.define(stex),
         syntaxComp.of(syntaxHighlighting(darkHighlight)),
@@ -359,6 +381,14 @@ export function createEditor(parent, handlers) {
           syntaxComp.reconfigure(syntaxHighlighting(dark ? darkHighlight : lightHighlight)),
         ],
       });
+    },
+    setLineNumbers(on) {
+      view.dispatch({
+        effects: gutterComp.reconfigure(on ? [lineNumbers(), highlightActiveLineGutter()] : []),
+      });
+    },
+    setComments(lines) {
+      view.dispatch({ effects: setCommentLines.of(new Set(lines || [])) });
     },
     setWrap(on) {
       view.dispatch({ effects: wrapComp.reconfigure(on ? EditorView.lineWrapping : []) });

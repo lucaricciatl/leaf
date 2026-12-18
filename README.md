@@ -37,10 +37,27 @@ have installed (`latexmk` + `synctex`).
   source line.
 
 **Settings** (`⌘,` or the gear button)
-- Appearance: Dark / Light / System theme, editor font size, soft-wrap.
-- Compiling: auto-compile on or off, idle delay, open the problems panel on failure.
+- Appearance: Dark / Light / System theme, accent colour (violet, teal, blue,
+  amber, rose), editor font size, line height, line numbers, soft-wrap.
+- Compiling: auto-compile presets (Off / Fast / Balanced / Slow) plus a custom idle
+  delay, and "open problems when a compile fails".
 - Debug: show or hide the terminal tab.
 - Everything is stored per user and applied live — no restart.
+
+**Packages** (Insert → LaTeX Package…, or the project menu)
+- A catalog of ~37 common packages with descriptions and categories; search filters
+  it, and typing any other name adds that package too.
+- Already-loaded packages are detected and marked, so you cannot add one twice.
+- `\usepackage{…}` is written into the preamble of the root document, above
+  `\begin{document}` and before hyperref/cleveref, then the project recompiles.
+
+**Margin notes and comments** (Insert menu, or the Notes sidebar)
+- `⌘⌥M` inserts `\marginpar{\raggedright\footnotesize …}` at the cursor line from a
+  small dialog — real LaTeX margin notes that print in the PDF.
+- `⌘⌥C` leaves a review comment anchored to the current line. Comments live in
+  `.leaf-comments.json` beside the project (never compiled), show as an amber gutter
+  mark, and are listed in the Notes tab; click one to jump to its line.
+- Comments re-anchor themselves by matching the line's text if you edit above them.
 
 **Terminal** (drawer → Terminal)
 - Runs any command inside the project folder with your login shell, streaming output.
@@ -68,6 +85,9 @@ have installed (`latexmk` + `synctex`).
 | `⌘B` | Toggle sidebar |
 | `⌘⇧P` | Toggle PDF pane |
 | `⌘,` | Settings |
+| `⌘⌥M` | Insert margin note |
+| `⌘⌥C` | Add review comment |
+| `⌘⌥P` | Add LaTeX package |
 | `⌘F` | Find in file |
 | `⌘` `+` / `−` / wheel | Zoom the PDF |
 
@@ -77,7 +97,7 @@ have installed (`latexmk` + `synctex`).
 npm install
 npm start                 # build + launch
 npm run dev               # esbuild in watch mode (launch Electron separately)
-npm run e2e               # 42 headless assertions against the real window
+npm run e2e               # 50 headless assertions against the real window
 npm run dist              # .dmg + .zip into release/
 ```
 

@@ -14,10 +14,11 @@ const S = {
   pdfRel: null, pdfPages: 0, currentPage: 1,
   compiling: false, compileToken: 0, lastCompile: null,
   problems: [], log: '',
-  outline: [], labels: [], citations: [], words: 0,
+  outline: [], labels: [], citations: [], words: 0, comments: [],
   settings: {
     engine: 'auto', autoCompile: true, theme: 'dark', autoSave: true,
     editorFont: 13, wrap: true, compileDelay: 1100, openOnError: true, terminalTab: true,
+    accent: 'violet', lineHeight: 1.62, lineNumbers: true,
   },
   engine: 'auto',
   expanded: new Set(),
@@ -54,6 +55,157 @@ function toast(msg, ms = 2200) {
   t.classList.remove('hidden');
   clearTimeout(S.timers.toast);
   S.timers.toast = setTimeout(() => t.classList.add('hidden'), ms);
+}
+
+
+// ---------------------------------------------------------------- notes --
+function commentId() { return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
+
+function textOfFile(file) {
+  const t = tabOf(file);
+  if (t) return t.text;
+  return S.contents.get(file);
+}
+
+function reanchorComments() {
+  let changed = false;
+  for (const c of S.comments) {
+    const text = textOfFile(c.file);
+    if (typeof text !== 'string' || !c.snippet) continue;
+    const lines = text.split('\n');
+    if ((lines[c.line - 1] || '').trim().includes(c.snippet)) continue;
+    let found = 0;
+    for (let d = 1; d <= 80 && !found; d++) {
+      for (const n of [c.line + d, c.line - d]) {
+        if (n >= 1 && n <= lines.length && lines[n - 1].trim().includes(c.snippet)) { found = n; break; }
+      }
+    }
+    if (found && found !== c.line) { c.line = found; changed = true; }
+  }
+  return changed;
+}
+
+async function loadComments() {
+  S.comments = [];
+  if (!S.root) { renderNotes(); editor.setComments([]); return; }
+  try {
+    const raw = await api.read(S.root, '.leaf-comments.json');
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed.threads)) S.comments = parsed.threads;
+  } catch (_) { /* no comments yet */ }
+  reanchorComments();
+  renderNotes();
+  updateCommentMarks();
+}
+
+async function saveComments() {
+  if (!S.root) return;
+  try {
+    await api.write(S.root, '.leaf-comments.json', JSON.stringify({ version: 1, threads: S.comments }, null, 2));
+  } catch (e) { toast('Could not save comments'); }
+}
+
+async function addCommentAt(text, file, line, snippet) {
+  const body = String(text || '').trim();
+  if (!body) return false;
+  const target = file || S.activeTab;
+  if (!target) { toast('Open a file first'); return false; }
+  S.comments.push({ id: commentId(), file: target, line: line || 1, snippet: snippet || '', text: body, created: Date.now() });
+  await saveComments();
+  renderNotes();
+  updateCommentMarks();
+  showSideView('notes');
+  return true;
+}
+
+function updateCommentMarks() {
+  const lines = S.comments.filter((c) => c.file === S.activeTab).map((c) => c.line);
+  editor.setComments(lines);
+}
+
+function renderNotes() {
+  const host = $('#notes-list');
+  if (!host) return;
+  host.innerHTML = '';
+  if (!S.comments.length) {
+    host.innerHTML = '<div class="prob-empty">Put the cursor on a line and press <span class="mono">⌘⌥C</span> to leave a comment. Comments never touch the PDF.</div>';
+    return;
+  }
+  const byFile = new Map();
+  for (const c of S.comments) {
+    if (!byFile.has(c.file)) byFile.set(c.file, []);
+    byFile.get(c.file).push(c);
+  }
+  for (const [file, items] of byFile) {
+    const head = document.createElement('div');
+    head.className = 'note-meta';
+    head.style.cssText = 'padding:8px 8px 3px';
+    head.textContent = file;
+    host.appendChild(head);
+    items.sort((a, b) => a.line - b.line);
+    for (const c of items) {
+      const el = document.createElement('div');
+      el.className = 'note-item';
+      el.innerHTML = '<div class="note-body"><div class="note-text"></div><div class="note-meta"></div></div><button class="note-del" title="Delete comment">✕</button>';
+      el.querySelector('.note-text').textContent = c.text;
+      el.querySelector('.note-meta').textContent = 'line ' + c.line;
+      el.querySelector('.note-body').addEventListener('click', async () => {
+        await openFile(c.file);
+        editor.jumpTo(c.line, 1);
+        updateCommentMarks();
+      });
+      el.querySelector('.note-del').addEventListener('click', async (e) => {
+        e.stopPropagation();
+        S.comments = S.comments.filter((x) => x.id !== c.id);
+        await saveComments();
+        renderNotes();
+        updateCommentMarks();
+      });
+      host.appendChild(el);
+    }
+  }
+}
+
+// ---------------------------------------------------------- margin notes --
+function insertMarginNote(note) {
+  const body = String(note || '').trim();
+  if (!body) return false;
+  if (!S.activeTab) { toast('Open a file first'); return false; }
+  const st = editor.view.state;
+  const line = st.doc.lineAt(st.selection.main.head);
+  const safe = body.replace(/([{}%$#&_])/g, '\\$1').replace(/\s+/g, ' ');
+  const marker = '\\marginpar{\\raggedright\\footnotesize ' + safe + '}';
+  editor.view.dispatch({ changes: { from: line.to, insert: (line.length ? ' ' : '') + marker } });
+  toast('Margin note added');
+  return true;
+}
+
+function openCommentDialog() {
+  if (!S.activeTab) { toast('Open a file first'); return; }
+  const st = editor.view.state;
+  const line = st.doc.lineAt(st.selection.main.head);
+  CMT.target = { file: S.activeTab, line: line.number, snippet: line.text.trim().slice(0, 120) };
+  $('#comment-target').textContent = S.activeTab + ' · line ' + line.number;
+  $('#comment-text').value = '';
+  showModal('modal-comment');
+  setTimeout(() => $('#comment-text').focus(), 60);
+}
+
+const CMT = { target: null };
+
+function openNoteDialog() {
+  if (!S.activeTab) { toast('Open a file first'); return; }
+  $('#note-text').value = '';
+  showModal('modal-note');
+  setTimeout(() => $('#note-text').focus(), 60);
+}
+
+function openPackageDialog() {
+  if (!S.root) { toast('Open a project first'); return; }
+  $('#pkg-search').value = '';
+  renderPackages('');
+  showModal('modal-package');
+  setTimeout(() => $('#pkg-search').focus(), 60);
 }
 
 // -------------------------------------------------------------- terminal --
@@ -131,12 +283,15 @@ function applySettings() {
   const theme = resolvedTheme();
   document.documentElement.dataset.theme = theme;
   document.documentElement.style.setProperty('--editor-font', (S.settings.editorFont || 13) + 'px');
+  document.documentElement.style.setProperty('--editor-lh', String(S.settings.lineHeight || 1.62));
+  document.documentElement.dataset.accent = S.settings.accent || 'violet';
   document.documentElement.style.setProperty('--pdf-w', (S.settings.pdfWidth || 46) + '%');
   document.documentElement.style.setProperty('--side-w', (S.settings.sideWidth || 234) + 'px');
   if (S.settings.sideCollapsed) $('#app').classList.add('side-collapsed');
   if (S.settings.pdfHidden) $('#app').classList.add('pdf-hidden');
   editor.setTheme(theme);
   editor.setWrap(S.settings.wrap !== false);
+  editor.setLineNumbers(S.settings.lineNumbers !== false);
   const termBtn = document.querySelector('#drawer-tabs [data-view="terminal"]');
   if (termBtn) termBtn.classList.toggle('hidden', S.settings.terminalTab === false);
   syncSettingsUI();
@@ -147,7 +302,11 @@ function syncSettingsUI() {
   $$('#set-theme .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.v === t));
   $('#set-font-val').textContent = String(S.settings.editorFont || 13);
   setSwitch('#set-wrap', S.settings.wrap !== false);
-  setSwitch('#set-autocompile', !!S.settings.autoCompile);
+  setSwitch('#set-linenumbers', S.settings.lineNumbers !== false);
+  $$('#set-accent .swatch').forEach((b) => b.classList.toggle('active', b.dataset.v === (S.settings.accent || 'violet')));
+  $$('#set-lineheight .seg-btn').forEach((b) => b.classList.toggle('active', Number(b.dataset.v) === Number(S.settings.lineHeight || 1.62)));
+  const auto = S.settings.autoCompile === false ? 'off' : String(S.settings.compileDelay || 1100);
+  $$('#set-auto .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.v === auto));
   setSwitch('#set-openonerror', S.settings.openOnError !== false);
   setSwitch('#set-terminal', S.settings.terminalTab !== false);
   $('#set-delay').value = String(S.settings.compileDelay || 1100);
@@ -236,6 +395,7 @@ async function openProject(project) {
   if (gen !== S.gen) return;
   await refreshSymbols();
 
+  loadComments();
   if (S.mainFile) {
     S.pdfRel = '.leaf-build/' + stem(S.mainFile) + '.pdf';
     const loaded = await tryLoadPdf();
@@ -253,7 +413,10 @@ function closeProject() {
   S.tabs = []; S.activeTab = null; S.contents = new Map();
   S.problems = []; S.log = ''; S.outline = []; S.labels = []; S.citations = []; S.words = 0;
   S.pdfRel = null; S.pdfPages = 0; S.currentPage = 1;
+  S.comments = [];
   S.swapping = true; editor.resetDoc(''); S.swapping = false;
+  editor.setComments([]);
+  renderNotes();
   pdf.destroy();
   $('#pdf-pages').innerHTML = '';
   $('#pdf-empty').classList.remove('hidden');
@@ -439,6 +602,145 @@ function showTreeMenu(e, node) {
   showMenu(e.clientX, e.clientY, items);
 }
 
+
+// -------------------------------------------------------------- packages --
+const PACKAGES = [
+  ['amsmath', 'Math typesetting: align, cases, matrices', 'math'],
+  ['amssymb', 'AMS symbol fonts (\\mathbb, \\mathfrak, …)', 'math'],
+  ['mathtools', 'Fixes and extends amsmath', 'math'],
+  ['bm', 'Bold math symbols that keep their shape', 'math'],
+  ['siunitx', 'SI units and aligned number columns', 'math'],
+  ['physics', 'Shorthand for derivatives and vectors', 'math'],
+  ['graphicx', 'Include images with \\includegraphics', 'figures'],
+  ['tikz', 'Programmatic vector drawings', 'figures'],
+  ['pgfplots', 'Publication-quality plots from data', 'figures'],
+  ['subcaption', 'Sub-figures and sub-tables', 'figures'],
+  ['wrapfig', 'Text that wraps around a figure', 'figures'],
+  ['float', 'The [H] placement specifier', 'layout'],
+  ['booktabs', 'Professional table rules', 'tables'],
+  ['tabularx', 'Tables that fill the text width', 'tables'],
+  ['longtable', 'Tables that break across pages', 'tables'],
+  ['multirow', 'Cells spanning several rows', 'tables'],
+  ['array', 'Better column types and formatting', 'tables'],
+  ['xcolor', 'Colours, mixes and named palettes', 'style'],
+  ['geometry', 'Page margins and paper size', 'layout'],
+  ['setspace', 'Line spacing (\\onehalfspacing, …)', 'layout'],
+  ['enumitem', 'Control lists: spacing, labels, resume', 'layout'],
+  ['microtype', 'Subtle typographic polish', 'layout'],
+  ['fancyhdr', 'Headers and footers', 'layout'],
+  ['titlesec', 'Customise section headings', 'layout'],
+  ['caption', 'Customise captions', 'layout'],
+  ['tocloft', 'Customise the table of contents', 'layout'],
+  ['hyperref', 'Clickable links, PDF metadata', 'refs'],
+  ['cleveref', '\\cref that knows the object type', 'refs'],
+  ['natbib', 'Author–year citations', 'bib'],
+  ['biblatex', 'Modern bibliography engine', 'bib'],
+  ['listings', 'Typeset source code', 'code'],
+  ['tcolorbox', 'Coloured, titled boxes', 'boxes'],
+  ['marginnote', 'Margin notes that do not float', 'notes'],
+  ['todonotes', 'To-do notes with a list of outstanding items', 'notes'],
+  ['comment', 'Comment out whole blocks safely', 'notes'],
+  ['etoolbox', 'Patches and hooks for packages', 'tools'],
+  ['lipsum', 'Dummy text for layout tests', 'tools'],
+];
+
+function escapeRe(x) { return String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+function loadedPackages() {
+  const names = new Set();
+  for (const [file, text] of S.contents) {
+    if (!/\.(tex|sty|cls)$/i.test(file) || typeof text !== 'string') continue;
+    const re = /\\usepackage(?:\[[^\]]*\])?\{([^}]+)\}/g;
+    let m;
+    while ((m = re.exec(text))) for (const n of m[1].split(',')) names.add(n.trim());
+  }
+  return names;
+}
+
+function preambleInsertIndex(text) {
+  const docIdx = text.indexOf('\\begin{document}');
+  const head = docIdx >= 0 ? text.slice(0, docIdx) : text;
+  const lines = head.split('\n');
+  let last = -1, lastClass = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*\\documentclass/.test(lines[i])) lastClass = i;
+    if (/^\s*\\usepackage/.test(lines[i]) && !/\{(hyperref|cleveref|biblatex)\}/.test(lines[i])) last = i;
+  }
+  const after = Math.max(last, lastClass);
+  if (after < 0) return 0;
+  let offset = 0;
+  for (let i = 0; i <= after; i++) offset += lines[i].length + 1;
+  return Math.min(offset, text.length);
+}
+
+async function addPackage(name, opts = '') {
+  name = String(name || '').trim();
+  if (!/^[A-Za-z][A-Za-z0-9@._-]*$/.test(name)) { toast('Not a valid package name'); return false; }
+  if (!S.root || !S.mainFile) { toast('Open a project first'); return false; }
+  await openFile(S.mainFile);
+  const tab = tabOf(S.mainFile);
+  if (!tab) return false;
+  const text = tab.text;
+  const test = new RegExp('\\\\usepackage(\\[[^\\]]*\\])?\\{[^}]*\\b' + escapeRe(name) + '\\b[^}]*\\}');
+  if (test.test(text)) { toast(name + ' is already loaded'); return false; }
+  const line = opts ? '\\usepackage[' + opts + ']{' + name + '}' : '\\usepackage{' + name + '}';
+  const at = preambleInsertIndex(text);
+  const next = text.slice(0, at) + line + '\n' + text.slice(at);
+  S.swapping = true;
+  editor.resetDoc(next);
+  S.swapping = false;
+  tab.text = next;
+  tab.dirty = true;
+  renderTabs();
+  await saveActive();
+  await refreshSymbols();
+  compile({ auto: false });
+  toast('Added \\usepackage{' + name + '}');
+  return true;
+}
+
+function renderPackages(filter = '') {
+  const host = $('#pkg-list');
+  const loaded = loadedPackages();
+  const q = filter.trim().toLowerCase();
+  host.innerHTML = '';
+  const rows = PACKAGES.filter(([n, d, c]) => !q || n.includes(q) || d.toLowerCase().includes(q) || c.includes(q));
+  if (q && !rows.some(([n]) => n === q) && /^[a-z][a-z0-9@._-]*$/i.test(q)) {
+    const row = document.createElement('div');
+    row.className = 'pkg-item';
+    row.innerHTML = '<div class="pkg-main"><div class="pkg-name"></div><div class="pkg-desc">Add this package by name</div></div><span class="pkg-tag">custom</span>';
+    row.querySelector('.pkg-name').textContent = '\\usepackage{' + q + '}';
+    const btn = document.createElement('button');
+    btn.className = 'btn tiny primary';
+    btn.textContent = 'Add';
+    btn.onclick = () => { addPackage(q).then(() => renderPackages($('#pkg-search').value)); };
+    row.appendChild(btn);
+    host.appendChild(row);
+  }
+  for (const [name, desc, cat] of rows) {
+    const row = document.createElement('div');
+    row.className = 'pkg-item';
+    row.innerHTML = '<div class="pkg-main"><div class="pkg-name"></div><div class="pkg-desc"></div></div><span class="pkg-tag"></span>';
+    row.querySelector('.pkg-name').textContent = name;
+    row.querySelector('.pkg-desc').textContent = desc;
+    row.querySelector('.pkg-tag').textContent = cat;
+    if (loaded.has(name)) {
+      const s2 = document.createElement('span');
+      s2.className = 'pkg-added';
+      s2.textContent = '✓ added';
+      row.appendChild(s2);
+    } else {
+      const btn = document.createElement('button');
+      btn.className = 'btn tiny';
+      btn.textContent = 'Add';
+      btn.onclick = async () => { await addPackage(name); renderPackages($('#pkg-search').value); };
+      row.appendChild(btn);
+    }
+    host.appendChild(row);
+  }
+  if (!rows.length && !q) host.innerHTML = '<div class="prob-empty">No packages match.</div>';
+}
+
 // ---------------------------------------------------------------- modal --
 function askText(title, value = '') {
   return new Promise((resolve) => {
@@ -525,6 +827,7 @@ async function doOpenFile(path) {
   renderTabs();
   renderTree();
   updateStatusFile();
+  updateCommentMarks();
   editor.focus();
 }
 
@@ -811,6 +1114,7 @@ function wireUI() {
       items.push({ sep: true });
       items.push({ label: 'Reveal Project in Finder', run: () => api.reveal(S.root, '') });
       items.push({ label: 'Refresh Files', run: rescan });
+      items.push({ label: 'Add LaTeX Package…', run: openPackageDialog });
     }
     const rec = S.recents.filter((p) => p !== S.root).slice(0, 5);
     if (rec.length) {
@@ -834,11 +1138,7 @@ function wireUI() {
     openFile(name);
   });
 
-  $$('#side-tabs .seg-btn').forEach((b) => b.addEventListener('click', () => {
-    $$('#side-tabs .seg-btn').forEach((x) => x.classList.toggle('active', x === b));
-    $('#tree').classList.toggle('hidden', b.dataset.view !== 'files');
-    $('#outline').classList.toggle('hidden', b.dataset.view !== 'outline');
-  }));
+  $$('#side-tabs .seg-btn').forEach((b) => b.addEventListener('click', () => showSideView(b.dataset.view)));
 
   $$('#drawer-tabs .seg-btn').forEach((b) => b.addEventListener('click', () => setDrawerTab(b.dataset.view)));
   $('#btn-drawer-close').addEventListener('click', () => $('#drawer').classList.add('collapsed'));
@@ -925,8 +1225,8 @@ function wireUI() {
   $('#settings-close').addEventListener('click', hideModals);
   $('#settings-done').addEventListener('click', hideModals);
   $('#settings-reset').addEventListener('click', () => patchSettings({
-    theme: 'dark', editorFont: 13, wrap: true, autoCompile: true,
-    compileDelay: 1100, openOnError: true, terminalTab: true,
+    theme: 'dark', editorFont: 13, wrap: true, autoCompile: true, lineHeight: 1.62,
+    lineNumbers: true, accent: 'violet', compileDelay: 1100, openOnError: true, terminalTab: true,
   }));
   $$('#set-theme .seg-btn').forEach((b) => b.addEventListener('click', () => patchSettings({ theme: b.dataset.v })));
   $$('.stepper [data-step]').forEach((b) => b.addEventListener('click', () => {
@@ -934,7 +1234,13 @@ function wireUI() {
     patchSettings({ editorFont: next });
   }));
   $('#set-wrap').addEventListener('click', () => patchSettings({ wrap: S.settings.wrap === false }));
-  $('#set-autocompile').addEventListener('click', () => patchSettings({ autoCompile: !S.settings.autoCompile }));
+  $$('#set-accent .swatch').forEach((b) => b.addEventListener('click', () => patchSettings({ accent: b.dataset.v })));
+  $$('#set-lineheight .seg-btn').forEach((b) => b.addEventListener('click', () => patchSettings({ lineHeight: Number(b.dataset.v) })));
+  $('#set-linenumbers').addEventListener('click', () => patchSettings({ lineNumbers: S.settings.lineNumbers === false }));
+  $$('#set-auto .seg-btn').forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.v === 'off') patchSettings({ autoCompile: false });
+    else patchSettings({ autoCompile: true, compileDelay: Number(b.dataset.v) });
+  }));
   $('#set-openonerror').addEventListener('click', () => patchSettings({ openOnError: S.settings.openOnError === false }));
   $('#set-terminal').addEventListener('click', () => patchSettings({ terminalTab: S.settings.terminalTab === false }));
   $('#set-delay').addEventListener('change', (e) => {
@@ -980,7 +1286,40 @@ function wireUI() {
     if (b) termRun(b.dataset.cmd);
   });
 
+  // packages
+  $$('#modal-package [data-close]').forEach((b) => b.addEventListener('click', hideModals));
+  $$('#modal-note [data-close]').forEach((b) => b.addEventListener('click', hideModals));
+  $$('#modal-comment [data-close]').forEach((b) => b.addEventListener('click', hideModals));
+  $('#pkg-search').addEventListener('input', (e) => renderPackages(e.target.value));
+  $('#pkg-search').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    const v = e.target.value.trim();
+    if (!v) return;
+    addPackage(v).then(() => { e.target.value = ''; renderPackages(''); });
+  });
+
+  // comments
+  $('#btn-add-comment').addEventListener('click', openCommentDialog);
+  $('#comment-add').addEventListener('click', async () => {
+    const t = CMT.target || {};
+    if (await addCommentAt($('#comment-text').value, t.file, t.line, t.snippet)) hideModals();
+  });
+  $('#comment-text').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('#comment-add').click(); }
+  });
+
+  // margin notes
+  $('#note-insert').addEventListener('click', () => {
+    if (insertMarginNote($('#note-text').value)) hideModals();
+  });
+  $('#note-text').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('#note-insert').click(); }
+  });
+
   api.onMenu((ch) => {
+    if (ch === 'insert-note') openNoteDialog();
+    if (ch === 'add-comment') openCommentDialog();
+    if (ch === 'add-package') openPackageDialog();
     if (ch === 'settings') showModal('modal-settings');
     if (ch === 'close-project') closeProject();
     if (ch === 'open-project') pickProject();
@@ -1047,6 +1386,13 @@ function togglePdf() {
   if (!S.settings.pdfHidden) setTimeout(() => { pdf.refit(); updatePdfMeta(); }, 30);
 }
 
+function showSideView(view) {
+  $$('#side-tabs .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  $('#tree').classList.toggle('hidden', view !== 'files');
+  $('#outline').classList.toggle('hidden', view !== 'outline');
+  $('#notes').classList.toggle('hidden', view !== 'notes');
+}
+
 function showModal(id) {
   $('#modal-backdrop').classList.remove('hidden');
   $$('#modal-backdrop .modal').forEach((m) => m.classList.toggle('hidden', m.id !== id));
@@ -1077,4 +1423,6 @@ window.__leafDebug = {
   saveActive, refreshSymbols, openDrawer, setDrawerTab, showTreeMenu,
   rescan, openNewModal, toast, openProject, closeProject, applySettings,
   patchSettings, termRun, showModal, hideModals,
+  addPackage, insertMarginNote, addCommentAt, loadComments, renderNotes,
+  openPackageDialog, openNoteDialog, openCommentDialog, showSideView,
 };
