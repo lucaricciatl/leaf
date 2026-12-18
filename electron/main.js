@@ -8,6 +8,11 @@ const { pathToFileURL } = require('node:url');
 const tex = require('./texbuild');
 const { scaffold } = require('./scaffold');
 
+// Keep development/test state isolated from the installed app's real state.
+if (!app.isPackaged) {
+  try { app.setPath('userData', path.join(app.getPath('appData'), 'Leaf Dev')); } catch (_) {}
+}
+
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ]);
