@@ -60,7 +60,9 @@ button { font-family: inherit; font-size: inherit; color: inherit; background: n
 }
 #topbar button, #topbar input { -webkit-app-region: no-drag; }
 .tb-left, .tb-right { display: flex; align-items: center; gap: 8px; }
-.tb-right { gap: 10px; }
+.tb-right { gap: 10px; margin-left: auto; }
+@media (max-width: 1200px) { #sync-chip { display: none; } }
+@media (max-width: 1020px) { .tb-center { max-width: 32vw; } }
 #btn-pdf-toggle { margin-right: 2px; }
 .tb-center {
   position: absolute; left: 50%; transform: translateX(-50%);

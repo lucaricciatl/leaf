@@ -60,6 +60,13 @@ async function run(win, { project }) {
   add('outline has all sections', s1.outline >= 4, { outline: s1.outline });
   add('labels indexed for completion', s1.labels >= 2, { labels: s1.labels });
   add('word count computed', s1.words > 50, { words: s1.words });
+  const bars = await js(`(()=>{const c=document.getElementById('btn-compile').getBoundingClientRect();
+    const chips=[document.getElementById('project-chip'),document.getElementById('main-chip')]
+      .map(e=>e.getBoundingClientRect()).filter(r=>r.width>0);
+    const left=Math.min(...chips.map(r=>r.left)), right=Math.max(...chips.map(r=>r.right));
+    return {compileRight:Math.round(c.right),winRight:innerWidth,center:Math.round((left+right)/2),half:Math.round(innerWidth/2)}})()`);
+  add('top bar: actions flush right, title group centred', Math.abs(bars.winRight - bars.compileRight) < 40 && Math.abs(bars.center - bars.half) < 40, bars);
+
   const tabCount = await js(`document.querySelectorAll('#tabs .tab').length`);
   add('exactly one tab for the root document (no open race)', tabCount === 1, { tabCount });
 
