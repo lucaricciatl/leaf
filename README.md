@@ -1,0 +1,84 @@
+# Leaf
+
+A fast, local LaTeX workspace for macOS. Edit, compile and preview LaTeX with
+SyncTeX in both directions — no account, no upload, no browser tab.
+
+Built on Electron, CodeMirror 6 and PDF.js; compiles with the TeX Live you already
+have installed (`latexmk` + `synctex`).
+
+```
+/Applications/Leaf.app          installed build
+~/Dev/leaf                     source
+```
+
+## What it does
+
+**Editing**
+- CodeMirror 6 with LaTeX syntax colouring, code folding, search, bracket matching.
+- Snippets and completions: `\commands`, environments, `\ref{…}` from labels found
+  anywhere in the project, `\cite{…}` from `.bib` keys, `\input{…}` and
+  `\includegraphics{…}` from real file names, packages after `\usepackage{`.
+- Pressing Return after `\begin{env}` inserts the matching `\end{env}`.
+- Multi-file projects, tabs, drag-resizable panes, autosave.
+
+**Compiling**
+- `latexmk` in `.leaf-build/`, incremental, cancellable; compile on idle
+  (debounced), on `⌘⏎`, or on save.
+- Engine per project: `pdflatex`, `xelatex`, `lualatex`, or `auto`
+  (honours `% !TEX program = …` and picks xelatex when `fontspec` is loaded).
+- Compiler log parsed into Problems with file:line — click a row to jump to it.
+- Full raw log one click away.
+
+**Preview**
+- PDF.js, continuous pages, lazy rendering, fit-width or custom zoom.
+- SyncTeX forward: `⌘⇧J` (or `⌘`-click in the editor) scrolls the PDF to the
+  cursor and flashes the target box.
+- SyncTeX inverse: double-click anywhere on the page to jump the editor to the
+  source line.
+
+**Project**
+- Native folder picker, recent projects, per-project root document and engine.
+- Files: create, rename, move to Trash, reveal in Finder; set any `.tex` as root.
+- Outline follows `\input`/`\include`, with word count for the whole document.
+
+## Keyboard
+
+| Shortcut | Action |
+| --- | --- |
+| `⌘⏎` | Compile |
+| `⌘S` | Save (autosave is on anyway) |
+| `⌘⇧J` | Jump to the PDF at the cursor (SyncTeX) |
+| `⌘O` | Open project |
+| `⌘⇧N` | New project |
+| `⌘B` | Toggle sidebar |
+| `⌘⇧P` | Toggle PDF pane |
+| `⌘F` | Find in file |
+| `⌘` `+` / `−` / wheel | Zoom the PDF |
+
+## Develop
+
+```bash
+npm install
+npm start                 # build + launch
+npm run dev               # esbuild in watch mode (launch Electron separately)
+npm run e2e               # 32 headless assertions against the real window
+npm run dist              # .dmg + .zip into release/
+```
+
+`src/` holds the renderer (CodeMirror editor, PDF pane, app shell, TeX parsing).
+`electron/` holds the main process: `main.js` (window + IPC), `texbuild.js`
+(compile, log parsing, SyncTeX), `scaffold.js` (templates), `e2e.js` (the harness).
+
+The end-to-end harness drives the actual UI: it opens a throwaway copy of the
+article template, types, compiles, injects a broken command, asserts the parsed
+error and the click-to-line jump, checks forward/inverse SyncTeX, switches
+engines, drags the gutter, and compiles all five project templates. Results land
+in `$TMPDIR/leaf-e2e/results.json`.
+
+## Notes
+
+- Builds are ad-hoc signed for local use; there is no Developer ID / notarisation,
+  so a downloaded copy would need `xattr -dr com.apple.quarantine /Applications/Leaf.app`
+  or a right-click → Open on first launch.
+- Build output (`.leaf-build/`) sits inside the project and is written to
+  `.gitignore` on project creation.

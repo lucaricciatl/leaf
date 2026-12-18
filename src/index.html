@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' app:; img-src 'self' app: data: blob:; style-src 'self' 'unsafe-inline' app:; script-src 'self' app:; worker-src 'self' blob: app:; font-src 'self' data: app:;" />
+<title>Leaf</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div id="app" class="no-project">
+
+  <header id="topbar">
+    <div class="tb-left">
+      <button id="btn-sidebar" class="icon-btn" title="Toggle sidebar (⌘B)">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/></svg>
+      </button>
+      <div class="brand"><span class="leaf-mark"></span>Leaf</div>
+    </div>
+    <div class="tb-center">
+      <button id="project-chip" class="chip ghost" title="Open project (⌘O)">
+        <span id="project-name">No project</span>
+      </button>
+      <button id="main-chip" class="chip mono hidden" title="Root document — click to change"><span class="rootdot"></span><span id="main-name"></span></button>
+    </div>
+    <div class="tb-right">
+      <div id="sync-chip" class="chip mono hidden" title="SyncTeX: ⌘⇧J jumps to PDF, double-click in the PDF jumps back"><span class="sync-dot"></span>SyncTeX</div>
+      <button id="btn-pdf-toggle" class="icon-btn" title="Toggle PDF pane (⌘⇧P)">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.5" y="1.5" width="9" height="12" rx="1.5"/><path d="M5 4.5h4M5 7h4M5 9.5h2.5"/></svg>
+      </button>
+      <button id="btn-compile" class="btn primary" title="Compile (⌘⏎)">
+        <span class="compile-icon">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 2.8 12.8 8 4 13.2z"/></svg>
+        </span>
+        <span id="compile-label">Compile</span>
+        <span id="compile-badge" class="badge hidden"></span>
+      </button>
+    </div>
+  </header>
+
+  <main id="workspace">
+    <aside id="sidebar">
+      <div class="side-head">
+        <div class="seg" id="side-tabs">
+          <button class="seg-btn active" data-view="files">Files</button>
+          <button class="seg-btn" data-view="outline">Outline</button>
+        </div>
+        <button id="btn-tree-refresh" class="icon-btn small" title="Refresh file list">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.7"/><path d="M13.4 2v3.2H10"/></svg>
+        </button>
+      </div>
+      <div id="tree" class="side-body"></div>
+      <div id="outline" class="side-body hidden"></div>
+      <div class="side-foot">
+        <span id="side-stats" class="mono"></span>
+        <button id="btn-new-file" class="icon-btn small" title="New file">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <div id="gutter-left" class="gutter"></div>
+
+    <section id="editor-col">
+      <div id="tabs" class="tabs"></div>
+      <div id="editor-host"></div>
+      <div id="drawer" class="drawer collapsed">
+        <div class="drawer-head">
+          <div class="seg small" id="drawer-tabs">
+            <button class="seg-btn active" data-view="problems">Problems <span id="prob-count" class="pill">0</span></button>
+            <button class="seg-btn" data-view="log">Log</button>
+          </div>
+          <div class="drawer-actions">
+            <button id="btn-copy-log" class="link-btn">Copy</button>
+            <button id="btn-drawer-close" class="icon-btn small" title="Close">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+            </button>
+          </div>
+        </div>
+        <div id="problems" class="drawer-body"></div>
+        <pre id="log" class="drawer-body mono hidden"></pre>
+      </div>
+    </section>
+
+    <div id="gutter-right" class="gutter"></div>
+
+    <section id="pdf-col">
+      <div id="pdf-toolbar">
+        <div class="pdf-group">
+          <button id="pg-prev" class="icon-btn small" title="Previous page">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M10 3 5 8l5 5"/></svg>
+          </button>
+          <span id="pg-label" class="mono pg-label">– / –</span>
+          <button id="pg-next" class="icon-btn small" title="Next page">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 3l5 5-5 5"/></svg>
+          </button>
+        </div>
+        <div class="pdf-group grow"></div>
+        <div class="pdf-group zoom-group" id="zoom-group">
+          <button id="zoom-out" class="icon-btn small" title="Zoom out (⌘−)">−</button>
+          <span id="zoom-label" class="mono zoom-label">100%</span>
+          <button id="zoom-in" class="icon-btn small" title="Zoom in (⌘+)">+</button>
+          <button id="zoom-fit" class="btn tiny" title="Fit width">Fit</button>
+        </div>
+        <div class="pdf-group">
+          <button id="btn-sync-src" class="icon-btn small" title="Jump to source under cursor in PDF (⌘⇧J)">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M6 2H3.5A1.5 1.5 0 0 0 2 3.5V6M10 2h2.5A1.5 1.5 0 0 1 14 3.5V6M6 14H3.5A1.5 1.5 0 0 1 2 12.5V10M10 14h2.5a1.5 1.5 0 0 0 1.5-1.5V10"/></svg>
+          </button>
+          <button id="btn-open-pdf" class="icon-btn small" title="Open compiled PDF in system viewer">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M6.5 3H4a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V9.5"/><path d="M9.5 2.5H13.5V6.5M13 3 7.5 8.5"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="pdf-scroll">
+        <div id="pdf-pages"></div>
+        <div id="pdf-empty" class="pdf-empty">
+          <div class="pdf-empty-icon"></div>
+          <p>No PDF yet</p>
+          <button class="btn tiny" id="btn-compile-empty">Compile to see it</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer id="statusbar">
+    <div class="sb-left">
+      <span id="sb-file" class="mono">—</span>
+      <span id="sb-cursor" class="mono subtle"></span>
+      <span id="sb-words" class="mono subtle"></span>
+    </div>
+    <button id="sb-problems" class="sb-item hidden">
+      <span class="dot error"></span><span id="sb-prob-text">0</span>
+    </button>
+    <div class="sb-right">
+      <span id="sb-engine" class="mono subtle hidden"></span>
+      <span id="sb-status" class="mono subtle">Ready</span>
+    </div>
+  </footer>
+
+  <div id="empty" class="empty">
+    <div class="empty-card">
+      <div class="empty-hero">
+        <svg class="hero-leaf" width="44" height="44" viewBox="0 0 32 32" fill="none">
+          <path d="M27 5C14 5 5 12 5 22c0 2.2 1.3 4 3.4 4C19 26 27 17 27 5Z" fill="url(#g1)" opacity=".95"/>
+          <path d="M24.5 7.5C18 13 12 18 8.2 26" stroke="#0b0d11" stroke-opacity=".45" stroke-width="1.2" stroke-linecap="round"/>
+          <defs><linearGradient id="g1" x1="6" y1="26" x2="26" y2="5" gradientUnits="userSpaceOnUse"><stop stop-color="#4cc9a5"/><stop offset="1" stop-color="#8b7cff"/></linearGradient></defs>
+        </svg>
+        <div>
+          <h1>Leaf</h1>
+          <p>Local LaTeX workspace — compile, preview, edit. Zero cloud.</p>
+        </div>
+      </div>
+      <div class="empty-actions">
+        <button id="btn-open-big" class="btn primary big">Open Project…</button>
+        <button id="btn-new-big" class="btn big">New Project…</button>
+      </div>
+      <div id="recent-wrap" class="recent-wrap hidden">
+        <div class="recent-title">Recent</div>
+        <div id="recent-list" class="recent-list"></div>
+      </div>
+      <div class="empty-hint">
+        <kbd>⌘O</kbd> open &nbsp;·&nbsp; <kbd>⌘⏎</kbd> compile &nbsp;·&nbsp; <kbd>⌘⇧J</kbd> jump to PDF &nbsp;·&nbsp; <kbd>⌘B</kbd> sidebar
+      </div>
+    </div>
+  </div>
+
+  <div id="ctxmenu" class="ctxmenu hidden"></div>
+
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal" id="modal-new">
+      <h2>New Project</h2>
+      <label class="field">
+        <span>Name</span>
+        <input id="new-name" type="text" value="Untitled" spellcheck="false" autocomplete="off" />
+      </label>
+      <div class="field">
+        <span>Template</span>
+        <div class="templates" id="template-grid">
+          <button class="tpl active" data-tpl="article"><b>Article</b><i>paper with abstract, math, table</i></button>
+          <button class="tpl" data-tpl="report"><b>Report</b><i>chapters + table of contents</i></button>
+          <button class="tpl" data-tpl="beamer"><b>Slides</b><i>16:9 Beamer deck</i></button>
+          <button class="tpl" data-tpl="letter"><b>Letter</b><i>formal correspondence</i></button>
+          <button class="tpl" data-tpl="blank"><b>Blank</b><i>minimum viable document</i></button>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="modal-cancel" class="btn">Cancel</button>
+        <button id="modal-create" class="btn primary">Choose Location…</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

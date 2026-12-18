@@ -1,0 +1,910 @@
+// Leaf — application shell: projects, tabs, compile loop, outline, sync.
+import { createEditor, setCompletionContext } from './editor.js';
+import { PdfView } from './pdfview.js';
+import { buildOutline, collectLabels, collectCitations, documentWords } from './tex.js';
+
+const api = window.leaf;
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+const fmt = (n) => n.toLocaleString('en-US');
+
+const S = {
+  root: null, name: '', mainFile: null, files: [], fileList: [],
+  tabs: [], activeTab: null, contents: new Map(),
+  pdfRel: null, pdfPages: 0, currentPage: 1,
+  compiling: false, compileToken: 0, lastCompile: null,
+  problems: [], log: '',
+  outline: [], labels: [], citations: [], words: 0,
+  settings: { engine: 'auto', autoCompile: true, theme: 'dark' },
+  engine: 'auto',
+  expanded: new Set(),
+  recents: [],
+  timers: {},
+  swapping: false,
+  gen: 0,
+};
+const pendingOpens = new Map();
+let pdfLoadPromise = null;
+
+// ------------------------------------------------------------ editor/pdf --
+const editor = createEditor($('#editor-host'), {
+  onChange: onDocChanged,
+  onCursor: ({ line, column }) => {
+    $('#sb-cursor').textContent = `Ln ${line}, Col ${column}`;
+  },
+  onModClick: () => forwardSync(),
+});
+
+const pdf = new PdfView({
+  scrollEl: $('#pdf-scroll'),
+  pagesEl: $('#pdf-pages'),
+  onPage: (n) => {
+    S.currentPage = n;
+    updatePdfMeta();
+  },
+});
+
+// ----------------------------------------------------------------- utils --
+function toast(msg, ms = 2200) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(S.timers.toast);
+  S.timers.toast = setTimeout(() => t.classList.add('hidden'), ms);
+}
+
+function setStatus(kind, text) {
+  const el = $('#sb-status');
+  el.className = 'mono ' + kind;
+  el.textContent = text;
+}
+
+const base = (p) => (p || '').split('/').pop();
+const dirOf = (p) => { const i = (p || '').lastIndexOf('/'); return i < 0 ? '' : p.slice(0, i); };
+const stem = (p) => base(p).replace(/\.[^.]+$/, '');
+const isTex = (p) => /\.tex$/i.test(p || '');
+const isBib = (p) => /\.bib$/i.test(p || '');
+const textualPath = (p) => /\.(tex|bib|cls|sty|md|txt|csv)$/i.test(p || '');
+
+function debounce(key, ms, fn) {
+  clearTimeout(S.timers[key]);
+  S.timers[key] = setTimeout(fn, ms);
+}
+
+// ------------------------------------------------------------------ boot --
+(async function boot() {
+  const st = await api.state.get();
+  S.settings = { ...S.settings, ...(st.settings || {}) };
+  S.recents = st.recents || [];
+  applyTheme();
+  renderRecents();
+  wireUI();
+  const cli = api.cliPath;
+  const first = cli || S.recents[0];
+  if (first) {
+    try { await openProject(await api.openProject(first)); } catch (e) { if (cli) toast('Cannot open ' + first); }
+  }
+  if (!S.root) showEmpty(true);
+  try { await editor.view.requestMeasure(); } catch (_) {}
+})();
+
+function applyTheme() {
+  document.documentElement.dataset.theme = S.settings.theme || 'dark';
+  document.documentElement.style.setProperty('--pdf-w', (S.settings.pdfWidth || 46) + '%');
+  document.documentElement.style.setProperty('--side-w', (S.settings.sideWidth || 234) + 'px');
+  if (S.settings.sideCollapsed) $('#app').classList.add('side-collapsed');
+  if (S.settings.pdfHidden) $('#app').classList.add('pdf-hidden');
+  editor.setTheme(S.settings.theme || 'dark');
+}
+
+function showEmpty(on) {
+  $('#app').classList.toggle('no-project', on);
+  $('#empty').classList.toggle('hidden', !on);
+}
+
+function renderRecents() {
+  const wrap = $('#recent-wrap');
+  const list = $('#recent-list');
+  list.innerHTML = '';
+  if (!S.recents.length) { wrap.classList.add('hidden'); return; }
+  wrap.classList.remove('hidden');
+  for (const p of S.recents.slice(0, 6)) {
+    const b = document.createElement('button');
+    b.className = 'recent-item';
+    b.innerHTML = '<span class="rn"></span><span class="rp"></span>';
+    b.querySelector('.rn').textContent = p.split('/').pop();
+    b.querySelector('.rp').textContent = p;
+    b.addEventListener('click', async () => {
+      try { await openProject(await api.openProject(p)); } catch (e) { toast('Cannot open: ' + e.message); }
+    });
+    list.appendChild(b);
+  }
+}
+
+// --------------------------------------------------------------- project --
+async function openProject(project) {
+  if (!project) return;
+  const gen = ++S.gen;
+  S.root = project.root;
+  S.name = project.name;
+  S.mainFile = project.mainFile;
+  S.files = project.files;
+  S.fileList = flattenFiles(project.files);
+  S.engine = project.settings?.engine || 'auto';
+  S.settings = { ...S.settings, ...(project.settingsGlobal || {}) };
+  S.settings.engine = S.engine;
+  S.tabs = [];
+  S.activeTab = null;
+  S.contents = new Map();
+  S.problems = [];
+  S.log = '';
+  S.outline = [];
+  S.pdfRel = null;
+  S.pdfPages = 0;
+  S.expanded = new Set(S.files.filter((f) => f.type === 'dir').map((f) => f.path));
+  pdf.destroy();
+  $('#pdf-empty').classList.remove('hidden');
+  $('#pdf-pages').innerHTML = '';
+  showEmpty(false);
+  $('#project-name').textContent = S.name;
+  const texCandidates = S.fileList.filter((f) => isTex(f.path));
+  $('#main-chip').classList.toggle('hidden', !S.mainFile || texCandidates.length < 2);
+  $('#main-name').textContent = S.mainFile || '';
+  $('#sync-chip').classList.remove('hidden');
+  $('#sb-engine').textContent = S.engine;
+  $('#sb-engine').classList.remove('hidden');
+  applyTheme();
+  renderTree();
+  renderTabs();
+  renderOutline();
+  renderProblems();
+  $('#log').textContent = '';
+  setStatus('', 'Ready');
+
+  if (gen !== S.gen) return;
+  const target = S.mainFile || (S.fileList.find((f) => isTex(f.path)) || {}).path;
+  if (target) await openFile(target);
+  if (gen !== S.gen) return;
+  await refreshSymbols();
+
+  if (S.mainFile) {
+    S.pdfRel = '.leaf-build/' + stem(S.mainFile) + '.pdf';
+    const loaded = await tryLoadPdf();
+    if (!loaded) compile({ auto: true, first: true });
+    else setStatus('good', 'Loaded ' + S.pdfPages + ' page' + (S.pdfPages === 1 ? '' : 's'));
+  }
+  document.title = S.name + ' — Leaf';
+}
+
+function flattenFiles(nodes, acc = []) {
+  for (const n of nodes) {
+    if (n.type === 'dir') flattenFiles(n.children, acc);
+    else acc.push(n);
+  }
+  return acc;
+}
+
+async function rescan() {
+  if (!S.root) return;
+  const { files } = await api.rescan(S.root);
+  S.files = files;
+  S.fileList = flattenFiles(files);
+  renderTree();
+  await refreshSymbols();
+}
+
+// ------------------------------------------------------------------ tree --
+const CHEV = '<svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 3l5 5-5 5"/></svg>';
+
+function renderTree() {
+  const root = $('#tree');
+  root.innerHTML = '';
+  const walk = (nodes, depth) => {
+    for (const n of nodes) {
+      const row = document.createElement('div');
+      row.className = 'tree-row';
+      row.style.paddingLeft = 6 + depth * 11 + 'px';
+      if (n.type === 'dir') {
+        const open = S.expanded.has(n.path);
+        row.innerHTML = `<span class="tw ${open ? 'open' : ''}">${CHEV}</span><span class="tree-name"></span>`;
+        row.querySelector('.tree-name').textContent = n.name;
+        row.addEventListener('click', () => {
+          if (open) S.expanded.delete(n.path); else S.expanded.add(n.path);
+          renderTree();
+        });
+        row.addEventListener('contextmenu', (e) => { e.preventDefault(); showTreeMenu(e, n); });
+        root.appendChild(row);
+        if (open) walk(n.children, depth + 1);
+      } else {
+        const ext = (n.ext || '').toLowerCase();
+        row.innerHTML = `<span class="tw"></span><span class="ext ${ext}"></span><span class="tree-name"></span>`;
+        row.querySelector('.ext').textContent = ext.slice(0, 3);
+        row.querySelector('.tree-name').textContent = n.name;
+        if (n.path === S.activeTab) row.classList.add('active');
+        if (n.path === S.mainFile) {
+          const dot = document.createElement('span');
+          dot.className = 'main-dot';
+          dot.title = 'Root document';
+          row.appendChild(dot);
+        }
+        row.addEventListener('click', () => openFile(n.path));
+        row.addEventListener('contextmenu', (e) => { e.preventDefault(); showTreeMenu(e, n); });
+        root.appendChild(row);
+      }
+    }
+  };
+  walk(S.files, 0);
+  $('#side-stats').textContent = `${S.fileList.length} files`;
+}
+
+// --------------------------------------------------------------- context --
+function showMenu(x, y, items) {
+  const m = $('#ctxmenu');
+  m.innerHTML = '';
+  for (const it of items) {
+    if (it.sep) { const s = document.createElement('div'); s.className = 'ctx-sep'; m.appendChild(s); continue; }
+    const b = document.createElement('button');
+    b.className = 'ctx-item' + (it.danger ? ' danger' : '');
+    b.innerHTML = '<span></span><span class="k"></span>';
+    b.firstChild.textContent = it.label;
+    b.lastChild.textContent = it.key || '';
+    b.addEventListener('click', () => { hideMenu(); it.run(); });
+    m.appendChild(b);
+  }
+  m.classList.remove('hidden');
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(x, window.innerWidth - r.width - 8) + 'px';
+  m.style.top = Math.min(y, window.innerHeight - r.height - 8) + 'px';
+}
+function hideMenu() { $('#ctxmenu').classList.add('hidden'); }
+window.addEventListener('click', hideMenu);
+window.addEventListener('blur', hideMenu);
+window.addEventListener('resize', hideMenu);
+
+function showTreeMenu(e, node) {
+  const dir = node.type === 'dir' ? node.path : dirOf(node.path);
+  const items = [];
+  if (node.type === 'file') items.push({ label: 'Open', run: () => openFile(node.path) }, { sep: true });
+  items.push({
+    label: 'New File…', key: '⌘N',
+    run: async () => {
+      const name = await askText('New file', (dir ? dir + '/' : '') + 'untitled.tex');
+      if (!name) return;
+      await api.create(S.root, name, 'file');
+      await rescan();
+      openFile(name);
+    },
+  });
+  items.push({
+    label: 'New Folder…',
+    run: async () => {
+      const name = await askText('New folder', (dir ? dir + '/' : '') + 'sections');
+      if (!name) return;
+      await api.create(S.root, name, 'dir');
+      await rescan();
+    },
+  });
+  items.push({ sep: true });
+  if (node.type === 'file' && isTex(node.path) && node.path !== S.mainFile) {
+    items.push({
+      label: 'Set as Root Document',
+      run: async () => {
+        S.mainFile = node.path;
+        await api.setMain(S.root, S.mainFile);
+        $('#main-name').textContent = S.mainFile;
+        $('#main-chip').classList.remove('hidden');
+        renderTree();
+        await refreshSymbols();
+        compile({ auto: false });
+      },
+    });
+  }
+  items.push({
+    label: 'Rename…', key: '↩',
+    run: async () => {
+      const next = await askText('Rename', node.path);
+      if (!next || next === node.path) return;
+      const res = await api.rename(S.root, node.path, next);
+      const t = S.tabs.find((x) => x.path === node.path);
+      if (t) t.path = next;
+      if (S.activeTab === node.path) S.activeTab = next;
+      if (S.mainFile === node.path) {
+        S.mainFile = next;
+        await api.setMain(S.root, next);
+        $('#main-name').textContent = next;
+      }
+      S.files = res.files;
+      S.fileList = flattenFiles(res.files);
+      renderTree(); renderTabs();
+    },
+  });
+  items.push({
+    label: 'Move to Trash', danger: true,
+    run: async () => {
+      const res = await api.remove(S.root, node.path);
+      S.tabs = S.tabs.filter((t) => t.path !== node.path && !t.path.startsWith(node.path + '/'));
+      if (S.activeTab === node.path) {
+        S.activeTab = null;
+        const first = S.tabs[0];
+        if (first) openFile(first.path); else editor.resetDoc('');
+      }
+      S.files = res.files;
+      S.fileList = flattenFiles(res.files);
+      renderTree(); renderTabs();
+      toast('Moved to Trash');
+      await refreshSymbols();
+    },
+  });
+  items.push({ label: 'Reveal in Finder', run: () => api.reveal(S.root, node.path) });
+  showMenu(e.clientX, e.clientY, items);
+}
+
+// ---------------------------------------------------------------- modal --
+function askText(title, value = '') {
+  return new Promise((resolve) => {
+    const back = document.createElement('div');
+    back.className = 'modal-backdrop';
+    back.innerHTML = `<div class="modal" style="width:400px"><h2></h2>
+      <label class="field"><span>Path / name</span><input type="text" spellcheck="false"></label>
+      <div class="modal-actions"><button class="btn" data-x>Cancel</button><button class="btn primary" data-ok>OK</button></div></div>`;
+    back.querySelector('h2').textContent = title;
+    const input = back.querySelector('input');
+    input.value = value;
+    const done = (v) => { back.remove(); resolve(v); };
+    back.querySelector('[data-x]').onclick = () => done(null);
+    back.querySelector('[data-ok]').onclick = () => done(input.value.trim() || null);
+    back.addEventListener('mousedown', (e) => { if (e.target === back) done(null); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') done(input.value.trim() || null);
+      if (e.key === 'Escape') done(null);
+    });
+    document.body.appendChild(back);
+    input.focus();
+    const dot = input.value.lastIndexOf('.');
+    input.setSelectionRange(0, dot > 0 ? dot : input.value.length);
+  });
+}
+
+// ------------------------------------------------------------------ tabs --
+function tabOf(path) { return S.tabs.find((t) => t.path === path); }
+
+function renderTabs() {
+  const bar = $('#tabs');
+  bar.innerHTML = '';
+  for (const t of S.tabs) {
+    const el = document.createElement('div');
+    el.className = 'tab' + (t.path === S.activeTab ? ' active' : '');
+    el.innerHTML = `<span class="tab-name"></span><button class="tab-x" title="Close">✕</button>`;
+    el.querySelector('.tab-name').textContent = t.name || base(t.path);
+    if (t.dirty) {
+      const d = document.createElement('span');
+      d.className = 'tab-dot';
+      el.insertBefore(d, el.querySelector('.tab-x'));
+    }
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('.tab-x')) { e.stopPropagation(); closeTab(t.path); return; }
+      openFile(t.path);
+    });
+    bar.appendChild(el);
+  }
+}
+
+async function readText(path) {
+  if (S.contents.has(path)) return S.contents.get(path);
+  const text = await api.read(S.root, path);
+  S.contents.set(path, text);
+  return text;
+}
+
+function openFile(path) {
+  if (!S.root || path === S.activeTab) return Promise.resolve();
+  if (pendingOpens.has(path)) return pendingOpens.get(path);
+  const p = doOpenFile(path).finally(() => pendingOpens.delete(path));
+  pendingOpens.set(path, p);
+  return p;
+}
+
+async function doOpenFile(path) {
+  const gen = S.gen;
+  if (!textualPath(path)) { toast('Preview not supported for ' + base(path)); return; }
+  const cur = tabOf(S.activeTab);
+  if (cur) cur.text = editor.getDoc();
+  let tab = tabOf(path);
+  if (!tab) {
+    let text;
+    try { text = await readText(path); } catch (e) { toast('Cannot read ' + base(path)); return; }
+    if (gen !== S.gen) return;
+    tab = tabOf(path);
+    if (!tab) { tab = { path, text, dirty: false }; S.tabs.push(tab); }
+  }
+  if (gen !== S.gen) return;
+  S.swapping = true;
+  S.activeTab = path;
+  editor.resetDoc(tab.text);
+  S.swapping = false;
+  renderTabs();
+  renderTree();
+  updateStatusFile();
+  editor.focus();
+}
+
+function closeTab(path) {
+  const i = S.tabs.findIndex((t) => t.path === path);
+  if (i < 0) return;
+  const t = S.tabs[i];
+  S.tabs.splice(i, 1);
+  if (S.activeTab === path) {
+    const next = S.tabs[Math.max(0, i - 1)];
+    S.activeTab = null;
+    if (next) openFile(next.path);
+    else { editor.resetDoc(''); updateStatusFile(); renderTabs(); }
+  } else renderTabs();
+  if (t.dirty) {
+    // keep unsaved work on disk anyway
+    api.write(S.root, t.path, t.text).catch(() => {});
+  }
+}
+
+// ------------------------------------------------------------ edit events --
+function onDocChanged() {
+  if (S.swapping) return;
+  const tab = tabOf(S.activeTab);
+  if (!tab) return;
+  tab.text = editor.getDoc();
+  if (!tab.dirty) { tab.dirty = true; renderTabs(); }
+  S.contents.set(tab.path, tab.text);
+  debounce('autosave', 500, saveActive);
+  debounce('words', 900, updateCounts);
+  if (S.settings.autoCompile) debounce('compile', 1100, () => compile({ auto: true }));
+}
+
+async function saveActive() {
+  const tab = tabOf(S.activeTab);
+  if (!tab || !tab.dirty) return;
+  try {
+    await api.write(S.root, tab.path, tab.text);
+    tab.dirty = false;
+    renderTabs();
+    if (tab.path === S.mainFile) debounce('symbols', 250, refreshSymbols);
+  } catch (e) { toast('Save failed: ' + e.message); }
+}
+
+function updateStatusFile() {
+  $('#sb-file').textContent = S.activeTab || '—';
+  updateCounts();
+}
+
+function updateCounts() {
+  $('#sb-words').textContent = S.words ? fmt(S.words) + ' words' : '';
+  const n = S.fileList.length;
+  $('#side-stats').textContent = n ? `${n} file${n === 1 ? '' : 's'}` : '';
+}
+
+// -------------------------------------------------------------- symbols --
+async function refreshSymbols() {
+  if (!S.root) return;
+  const paths = S.fileList.filter((f) => isTex(f.path) || isBib(f.path)).map((f) => f.path);
+  for (const p of paths) {
+    if (S.contents.has(p)) continue;
+    try { S.contents.set(p, await api.read(S.root, p)); } catch (_) {}
+  }
+  const get = (p) => (p === S.activeTab ? editor.getDoc() : S.contents.get(p));
+  S.outline = S.mainFile ? buildOutline(S.mainFile, get) : [];
+  S.labels = collectLabels(paths.filter(isTex), get);
+  S.citations = collectCitations(paths, get);
+  S.words = S.mainFile ? documentWords(S.mainFile, get) : 0;
+  setCompletionContext({ labels: S.labels, citations: S.citations, files: S.fileList.map((f) => f.path) });
+  renderOutline();
+  updateCounts();
+}
+
+function renderOutline() {
+  const host = $('#outline');
+  host.innerHTML = '';
+  if (!S.outline.length) {
+    host.innerHTML = '<div class="prob-empty">No sections yet. Start with <span class="mono">\\section{…}</span></div>';
+    return;
+  }
+  const min = Math.min(...S.outline.map((e) => e.level));
+  let lastFile = S.mainFile;
+  for (const e of S.outline) {
+    if (e.file !== lastFile) {
+      const sep = document.createElement('div');
+      sep.style.cssText = 'font-family:var(--mono);font-size:10px;color:var(--muted);padding:8px 8px 3px;opacity:.8';
+      sep.textContent = e.file;
+      host.appendChild(sep);
+      lastFile = e.file;
+    }
+    const b = document.createElement('button');
+    b.className = 'tree-row';
+    b.style.paddingLeft = 8 + Math.min(6, Math.max(0, e.level - min)) * 12 + 'px';
+    b.innerHTML = '<span class="tree-name"></span>';
+    b.querySelector('.tree-name').textContent = e.title || '(untitled)';
+    if (e.kind === 'frame') b.querySelector('.tree-name').style.fontStyle = 'italic';
+    b.addEventListener('click', async () => {
+      await openFile(e.file);
+      editor.jumpTo(e.line, 1);
+    });
+    host.appendChild(b);
+  }
+}
+
+// ------------------------------------------------------------- problems --
+function renderProblems() {
+  const host = $('#problems');
+  host.innerHTML = '';
+  const errs = S.problems.filter((p) => p.severity === 'error');
+  const warns = S.problems.filter((p) => p.severity === 'warning');
+  const count = S.problems.length;
+  $('#prob-count').textContent = String(count);
+  $('#prob-count').className = 'pill' + (errs.length ? ' bad' : '');
+  const badge = $('#compile-badge');
+  if (errs.length) { badge.textContent = String(errs.length); badge.classList.remove('hidden'); }
+  else badge.classList.add('hidden');
+  const sb = $('#sb-problems');
+  if (count) {
+    sb.classList.remove('hidden');
+    $('#sb-prob-text').textContent = errs.length ? `${errs.length} error${errs.length > 1 ? 's' : ''}` : `${warns.length} warning${warns.length > 1 ? 's' : ''}`;
+    sb.querySelector('.dot').className = 'dot ' + (errs.length ? 'error' : 'warning');
+  } else sb.classList.add('hidden');
+
+  if (!count) {
+    host.innerHTML = '<div class="prob-empty">No problems. Compile output is clean.</div>';
+    return;
+  }
+  for (const p of S.problems) {
+    const row = document.createElement('div');
+    row.className = 'prob';
+    row.innerHTML = `<span class="dot ${p.severity}"></span><span class="prob-loc"></span><span class="prob-msg"></span>`;
+    row.querySelector('.prob-loc').textContent = `${base(p.file)}${p.line ? ':' + p.line : ''}`;
+    row.querySelector('.prob-msg').textContent = p.message;
+    row.title = p.raw || p.message;
+    row.addEventListener('click', async () => {
+      if (p.file) await openFile(p.file);
+      if (p.line) editor.jumpTo(p.line, 1);
+    });
+    host.appendChild(row);
+  }
+}
+
+function openDrawer(view = 'problems') {
+  $('#drawer').classList.remove('collapsed');
+  setDrawerTab(view);
+}
+function setDrawerTab(view) {
+  $$('#drawer-tabs .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  $('#problems').classList.toggle('hidden', view !== 'problems');
+  $('#log').classList.toggle('hidden', view !== 'log');
+}
+function toggleDrawer() {
+  $('#drawer').classList.toggle('collapsed');
+}
+
+// --------------------------------------------------------------- compile --
+async function compile({ auto = false, first = false } = {}) {
+  if (!S.root || !S.mainFile) {
+    if (!auto) toast('No root .tex document — right-click a .tex file to set one');
+    return;
+  }
+  await saveActive();
+  const token = ++S.compileToken;
+  S.compiling = true;
+  if (!auto) setCompilingUI(true);
+  setStatus('busy', first ? 'First compile…' : (auto ? 'Compiling…' : 'Compiling…'));
+  const t0 = performance.now();
+  let res;
+  try {
+    res = await api.compile({ root: S.root, mainFile: S.mainFile, engine: S.engine });
+  } catch (e) {
+    res = { ok: false, log: String(e), problems: [{ severity: 'error', file: S.mainFile, line: 0, message: 'Compile failed: ' + e.message }], durationMs: 0 };
+  }
+  if (token !== S.compileToken) return;
+  S.lastCompile = res;
+  S.problems = res.problems || [];
+  S.log = res.log || '';
+  $('#sb-engine').classList.remove('hidden');
+  $('#sb-engine').textContent = res.engine || S.engine;
+  renderProblems();
+  $('#log').textContent = S.log;
+
+  const errs = S.problems.filter((p) => p.severity === 'error').length;
+  if (res.pdfRel) {
+    S.pdfRel = res.pdfRel;
+    const ok = await tryLoadPdf();
+    if (!ok) await tryLoadPdf();
+  }
+  S.compiling = false;
+  setCompilingUI(false);
+  const secs = ((performance.now() - t0) / 1000).toFixed(1);
+  if (errs) {
+    setStatus('bad', `Failed in ${secs}s`);
+    if (!auto || first) openDrawer('problems');
+  } else if (res.ok) {
+    setStatus('good', `Compiled in ${secs}s · ${S.pdfPages} page${S.pdfPages === 1 ? '' : 's'}`);
+  } else {
+    setStatus('bad', `Failed · ${secs}s`);
+    if (!auto) openDrawer('log');
+  }
+  if (!auto) refreshSymbols();
+}
+
+function setCompilingUI(on) {
+  const btn = $('#btn-compile');
+  btn.disabled = on;
+  btn.querySelector('.compile-icon').innerHTML = on
+    ? '<span class="spinner"></span>'
+    : '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 2.8 12.8 8 4 13.2z"/></svg>';
+  $('#compile-label').textContent = on ? 'Compiling' : 'Compile';
+}
+
+function tryLoadPdf() {
+  if (!S.pdfRel) return Promise.resolve(false);
+  const p = (async () => {
+    try {
+      const { bytes } = await api.pdf(S.root, S.pdfRel);
+      S.pdfPages = await pdf.load(bytes, { keepScroll: S.pdfPages > 0 });
+      $('#pdf-empty').classList.add('hidden');
+      updatePdfMeta();
+      return true;
+    } catch (_) { return false; }
+  })();
+  pdfLoadPromise = p;
+  p.finally(() => { if (pdfLoadPromise === p) pdfLoadPromise = null; });
+  return p;
+}
+
+async function pdfReady() {
+  if (pdfLoadPromise) { try { await pdfLoadPromise; } catch (_) {} }
+}
+
+function updatePdfMeta() {
+  $('#pg-label').textContent = S.pdfPages ? `${S.currentPage} / ${S.pdfPages}` : '– / –';
+  $('#zoom-label').textContent = Math.round(pdf.scale * 100) + '%';
+  $('#pg-prev').disabled = S.currentPage <= 1;
+  $('#pg-next').disabled = S.currentPage >= S.pdfPages;
+}
+
+async function setEngine(engine) {
+  S.engine = engine;
+  S.settings.engine = engine;
+  if (S.root) await api.setEngine(S.root, engine);
+  $('#sb-engine').textContent = engine;
+  toast('Compiler: ' + engine);
+  compile({});
+}
+
+// ------------------------------------------------------------------ sync --
+async function forwardSync() {
+  if (!S.root || !S.activeTab || !S.pdfRel) { toast('Compile first to enable SyncTeX'); return; }
+  await pdfReady();
+  const { line, column } = editor.cursor();
+  const hit = await api.syncForward({ root: S.root, pdfRel: S.pdfRel, fileRel: S.activeTab, line, column });
+  if (!hit) { toast('No SyncTeX record for this line'); return; }
+  pdf.scrollToPage(hit.page, hit.x, hit.y, { w: hit.W, h: hit.H });
+  $('#sync-chip').classList.add('ok');
+  setTimeout(() => $('#sync-chip').classList.remove('ok'), 900);
+}
+
+async function inverseSync(pt) {
+  if (!S.root || !S.pdfRel) return;
+  await pdfReady();
+  const loc = await api.syncInverse({ root: S.root, pdfRel: S.pdfRel, page: pt.page, x: pt.x, y: pt.y });
+  if (!loc || !loc.file) { toast('No source for this spot'); return; }
+  await openFile(loc.file);
+  editor.jumpTo(loc.line, (loc.column || 0) + 1);
+}
+
+// ------------------------------------------------------------------- ui --
+function wireUI() {
+  $('#btn-compile').addEventListener('click', () => compile({}));
+  $('#btn-compile-empty').addEventListener('click', () => compile({}));
+  $('#btn-open-big').addEventListener('click', pickProject);
+  $('#btn-new-big').addEventListener('click', () => openNewModal());
+  $('#project-chip').addEventListener('click', (e) => {
+    const items = [
+      { label: 'Open Project…', key: '⌘O', run: pickProject },
+      { label: 'New Project…', key: '⇧⌘N', run: () => openNewModal() },
+    ];
+    if (S.root) {
+      items.push({ sep: true });
+      items.push({ label: 'Reveal Project in Finder', run: () => api.reveal(S.root, '') });
+      items.push({ label: 'Refresh Files', run: rescan });
+    }
+    const rec = S.recents.filter((p) => p !== S.root).slice(0, 5);
+    if (rec.length) {
+      items.push({ sep: true });
+      for (const rp of rec) {
+        items.push({ label: rp.split('/').pop(), run: async () => {
+          try { await openProject(await api.openProject(rp)); } catch (err) { toast('Cannot open project'); }
+        } });
+      }
+    }
+    showMenu(e.clientX - 40, e.clientY + 6, items);
+  });
+  $('#btn-sidebar').addEventListener('click', toggleSidebar);
+  $('#btn-pdf-toggle').addEventListener('click', togglePdf);
+  $('#btn-tree-refresh').addEventListener('click', rescan);
+  $('#btn-new-file').addEventListener('click', async () => {
+    const name = await askText('New file', 'untitled.tex');
+    if (!name) return;
+    await api.create(S.root, name, 'file');
+    await rescan();
+    openFile(name);
+  });
+
+  $$('#side-tabs .seg-btn').forEach((b) => b.addEventListener('click', () => {
+    $$('#side-tabs .seg-btn').forEach((x) => x.classList.toggle('active', x === b));
+    $('#tree').classList.toggle('hidden', b.dataset.view !== 'files');
+    $('#outline').classList.toggle('hidden', b.dataset.view !== 'outline');
+  }));
+
+  $$('#drawer-tabs .seg-btn').forEach((b) => b.addEventListener('click', () => setDrawerTab(b.dataset.view)));
+  $('#btn-drawer-close').addEventListener('click', () => $('#drawer').classList.add('collapsed'));
+  $('#sb-problems').addEventListener('click', () => { openDrawer('problems'); });
+  $('#btn-copy-log').addEventListener('click', async () => {
+    await navigator.clipboard.writeText(S.log);
+    toast('Log copied');
+  });
+
+  $('#sb-engine').addEventListener('click', (e) => {
+    if (!S.root) return;
+    showMenu(e.clientX, e.clientY - 132, ['auto', 'pdflatex', 'xelatex', 'lualatex'].map((eng) => ({
+      label: (eng === S.engine ? '● ' : '   ') + eng,
+      run: () => setEngine(eng),
+    })));
+  });
+
+  $('#main-chip').addEventListener('click', (e) => {
+    const tex = S.fileList.filter((f) => isTex(f.path));
+    showMenu(e.clientX, e.clientY, tex.map((f) => ({
+      label: f.path + (f.path === S.mainFile ? '  ✓' : ''),
+      run: async () => {
+        S.mainFile = f.path;
+        await api.setMain(S.root, S.mainFile);
+        $('#main-name').textContent = S.mainFile;
+        renderTree();
+        await refreshSymbols();
+        compile({ auto: false });
+      },
+    })));
+  });
+
+  // pdf toolbar
+  $('#pg-prev').addEventListener('click', () => { if (S.currentPage > 1) pdf.scrollToPage(S.currentPage - 1); });
+  $('#pg-next').addEventListener('click', () => { if (S.currentPage < S.pdfPages) pdf.scrollToPage(S.currentPage + 1); });
+  $('#zoom-in').addEventListener('click', () => { pdf.setScale(pdf.scale * 1.15); updatePdfMeta(); });
+  $('#zoom-out').addEventListener('click', () => { pdf.setScale(pdf.scale / 1.15); updatePdfMeta(); });
+  $('#zoom-fit').addEventListener('click', () => { pdf.mode = 'fit'; pdf.setScale(pdf.fitScaleFor(pdf.pageW), { keepMode: true }); updatePdfMeta(); });
+  $('#btn-sync-src').addEventListener('click', forwardSync);
+  $('#btn-open-pdf').addEventListener('click', () => {
+    if (S.pdfRel) api.openExternal(S.root + '/' + S.pdfRel);
+  });
+
+  // gutters
+  dragGutter($('#gutter-left'), (x) => {
+    const w = Math.max(168, Math.min(430, x));
+    S.settings.sideWidth = w;
+    document.documentElement.style.setProperty('--side-w', w + 'px');
+  });
+  dragGutter($('#gutter-right'), (x) => {
+    const w = Math.max(260, Math.min(window.innerWidth - 380, window.innerWidth - x));
+    S.settings.pdfWidth = (w / window.innerWidth) * 100;
+    document.documentElement.style.setProperty('--pdf-w', S.settings.pdfWidth + '%');
+  });
+
+  // new project modal
+  $$('#template-grid .tpl').forEach((b) => b.addEventListener('click', () => {
+    $$('#template-grid .tpl').forEach((x) => x.classList.toggle('active', x === b));
+  }));
+  $('#modal-cancel').addEventListener('click', () => $('#modal-backdrop').classList.add('hidden'));
+  $('#modal-backdrop').addEventListener('mousedown', (e) => {
+    if (e.target === $('#modal-backdrop')) $('#modal-backdrop').classList.add('hidden');
+  });
+  $('#modal-create').addEventListener('click', async () => {
+    const name = ($('#new-name').value || 'Untitled').trim();
+    const tpl = ($('#template-grid .tpl.active') || {}).dataset?.tpl || 'article';
+    $('#modal-backdrop').classList.add('hidden');
+    const project = await api.newDialog({ name, template: tpl });
+    if (project) { S.recents = [project.root, ...S.recents.filter((p) => p !== project.root)]; renderRecents(); openProject(project); }
+  });
+  $('#new-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#modal-create').click(); });
+
+  api.onOpenPath(async (p) => {
+    try {
+      const project = await api.openProject(p);
+      S.recents = [project.root, ...S.recents.filter((x) => x !== project.root)];
+      renderRecents();
+      await openProject(project);
+    } catch (e) { toast('Cannot open: ' + e.message); }
+  });
+
+  api.onMenu((ch) => {
+    if (ch === 'open-project') pickProject();
+    if (ch === 'new-project') openNewModal();
+    if (ch === 'save') saveActive().then(() => toast('Saved'));
+    if (ch === 'compile') compile({});
+    if (ch === 'toggle-sidebar') toggleSidebar();
+    if (ch === 'toggle-pdf') togglePdf();
+    if (ch === 'reveal-build') S.root && api.reveal(S.root, '.leaf-build');
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      hideMenu();
+      $('#modal-backdrop').classList.add('hidden');
+      if (!$('#drawer').classList.contains('collapsed')) { /* keep drawer */ }
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j' && e.shiftKey) { e.preventDefault(); forwardSync(); }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveActive().then(() => toast('Saved')); }
+  });
+
+  const ro = new ResizeObserver(() => debounce('refit', 90, () => { pdf.refit(); updatePdfMeta(); }));
+  ro.observe($('#pdf-scroll'));
+
+  // window-level scroll for zoom shortcuts
+  window.addEventListener('wheel', (e) => {
+    if (!(e.metaKey || e.ctrlKey) || !S.pdfRel) return;
+    if (!e.target.closest('#pdf-scroll')) return;
+    e.preventDefault();
+    pdf.setScale(pdf.scale * (e.deltaY > 0 ? 0.92 : 1.08));
+    updatePdfMeta();
+  }, { passive: false });
+}
+
+function dragGutter(el, onMove) {
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { el.setPointerCapture(e.pointerId); } catch (_) {}
+    el.classList.add('dragging');
+    const move = (ev) => onMove(ev.clientX);
+    const up = () => {
+      el.classList.remove('dragging');
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      api.state.patch({ settings: { sideWidth: S.settings.sideWidth, pdfWidth: S.settings.pdfWidth } });
+      pdf.refit(); updatePdfMeta();
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+  });
+}
+
+function toggleSidebar() {
+  const app = $('#app');
+  app.classList.toggle('side-collapsed');
+  S.settings.sideCollapsed = app.classList.contains('side-collapsed');
+  api.state.patch({ settings: { sideCollapsed: S.settings.sideCollapsed } });
+}
+function togglePdf() {
+  const app = $('#app');
+  app.classList.toggle('pdf-hidden');
+  S.settings.pdfHidden = app.classList.contains('pdf-hidden');
+  api.state.patch({ settings: { pdfHidden: S.settings.pdfHidden } });
+  if (!S.settings.pdfHidden) setTimeout(() => { pdf.refit(); updatePdfMeta(); }, 30);
+}
+
+function openNewModal() {
+  $('#modal-backdrop').classList.remove('hidden');
+  const inp = $('#new-name');
+  inp.value = 'Untitled';
+  inp.focus();
+  inp.select();
+}
+
+async function pickProject() {
+  try {
+    const project = await api.openDialog();
+    if (project) {
+      S.recents = [project.root, ...S.recents.filter((p) => p !== project.root)];
+      renderRecents();
+      await openProject(project);
+    }
+  } catch (e) { toast('Cannot open: ' + e.message); }
+}
+
+// Debug/automation surface (used by the E2E harness and DevTools).
+window.__leafDebug = {
+  S, editor, pdf, api, compile, openFile, forwardSync, inverseSync, setEngine,
+  saveActive, refreshSymbols, openDrawer, setDrawerTab, showTreeMenu,
+  rescan, openNewModal, toast, openProject,
+};

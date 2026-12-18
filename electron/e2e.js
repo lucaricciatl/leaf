@@ -1,0 +1,211 @@
+'use strict';
+/* Headless-ish end-to-end harness: drives the real renderer, asserts real state. */
+const path = require('node:path');
+const fs = require('node:fs/promises');
+const fss = require('node:fs');
+const os = require('node:os');
+const { app } = require('electron');
+const tex = require('./texbuild');
+const { scaffold } = require('./scaffold');
+
+const OUT = process.env.LEAF_E2E_OUT || path.join(os.tmpdir(), 'leaf-e2e');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function run(win, { project }) {
+  fss.mkdirSync(OUT, { recursive: true });
+  const results = [];
+  const add = (name, pass, detail) => {
+    results.push({ name, pass: !!pass, detail: detail === undefined ? null : detail });
+    console.log(`[e2e] ${pass ? 'PASS' : 'FAIL'} ${name}` + (detail === undefined ? '' : ' :: ' + JSON.stringify(detail)));
+  };
+  const js = (code) => win.webContents.executeJavaScript(code, true);
+  const waitFor = async (expr, ms = 30000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      try { if (await js(expr)) return true; } catch (_) {}
+      await sleep(250);
+    }
+    return false;
+  };
+  const shot = async (name) => {
+    try {
+      const img = await win.webContents.capturePage();
+      await fs.writeFile(path.join(OUT, name + '.png'), img.toPNG());
+    } catch (e) { console.log('[e2e] shot failed', name, e.message); }
+  };
+  const state = () => js('(()=>{const d=window.__leafDebug;const S=d.S;return {root:S.root,main:S.mainFile,active:S.activeTab,pages:S.pdfPages,outline:S.outline.length,labels:S.labels.length,cites:S.citations.length,words:S.words,problems:S.problems,compiling:S.compiling,last:S.lastCompile&&{ok:S.lastCompile.ok,engine:S.lastCompile.engine,pdfRel:S.lastCompile.pdfRel,fresh:S.lastCompile.fresh,ms:S.lastCompile.durationMs}}})()');
+
+  // ---------------------------------------------------------------- boot --
+  const booted = await waitFor('!!(window.__leafDebug && window.__leafDebug.S)');
+  add('renderer boots', booted);
+  if (!booted) {
+    await shot('01-boot-failed');
+    return finish(results);
+  }
+
+  // Hermetic fixture: every edit happens in a throwaway copy, never in the user's project.
+  const fixture = await fs.mkdtemp(path.join(os.tmpdir(), 'leaf-fixture-'));
+  await scaffold(fixture, 'article', 'E2E Paper');
+  const opened = await js(`(async()=>{const d=window.__leafDebug;
+    const p=await d.api.openProject(${JSON.stringify(fixture)});
+    await d.openProject(p); return d.S.root})()`);
+  add('project opens from disk', opened === fixture, { root: opened });
+  const compiled = await waitFor('window.__leafDebug.S.pdfPages >= 1 && !window.__leafDebug.S.compiling', 60000);
+  add('first compile of a new project produces a PDF', compiled);
+  await sleep(600);
+  await shot('01-open');
+
+  const s1 = await state();
+  add('PDF is loaded into the preview', s1.pages >= 1, { pages: s1.pages });
+  add('outline has all sections', s1.outline >= 4, { outline: s1.outline });
+  add('labels indexed for completion', s1.labels >= 2, { labels: s1.labels });
+  add('word count computed', s1.words > 50, { words: s1.words });
+  const tabCount = await js(`document.querySelectorAll('#tabs .tab').length`);
+  add('exactly one tab for the root document (no open race)', tabCount === 1, { tabCount });
+
+  // ------------------------------------------------------- edit + compile --
+  await js(`(()=>{const d=window.__leafDebug;const v=d.editor.view;
+    v.dispatch({changes:{from:v.state.doc.length,insert:'\\n% e2e marker\\n'}});return true})()`);
+  const autosaved = await waitFor(`window.__leafDebug.S.lastCompile && window.__leafDebug.S.lastCompile.ok === true && !window.__leafDebug.S.compiling`, 40000);
+  const s2 = await state();
+  add('typing triggers autosave + auto-compile (ok)', autosaved, s2.last);
+  add('PDF version advances after compile', s2.last && s2.last.pdfRel, { pdfRel: s2.last && s2.last.pdfRel });
+  const statusTxt = await js(`document.getElementById('sb-status').textContent`);
+  add('status bar reports a successful compile', /Compiled in/.test(statusTxt), { statusTxt });
+
+  // ------------------------------------------------------ error handling --
+  await js(`(()=>{const d=window.__leafDebug;const v=d.editor.view;
+    v.dispatch({changes:{from:0,insert:'\\\\thiscommanddoesnotexist\\n'}});return true})()`);
+  await waitFor(`window.__leafDebug.S.problems.some(p=>p.severity==='error') && !window.__leafDebug.S.compiling`, 40000);
+  const s3 = await state();
+  const err = s3.problems.find((p) => p.severity === 'error');
+  add('compiler errors are parsed with file+line', !!err && /Undefined control sequence/i.test(err.message || ''), err || null);
+  add('error badge shows on the compile button', await js(`!document.getElementById('compile-badge').classList.contains('hidden')`));
+  await js(`window.__leafDebug.openDrawer('problems')`);
+  await sleep(400);
+  await shot('02-error');
+
+  // click the first problem row -> cursor should land on the failing line
+  await js(`(()=>{const r=document.querySelector('#problems .prob');r&&r.click();return true})()`);
+  await sleep(700);
+  const afterClick = await js(`window.__leafDebug.editor.cursor()`);
+  add('clicking a problem jumps to its line', afterClick.line <= 3, afterClick);
+
+  // remove the error
+  await js(`(()=>{const d=window.__leafDebug;const v=d.editor.view;const t=v.state.doc.toString().replace('\\\\thiscommanddoesnotexist\\n','');
+    v.dispatch({changes:{from:0,to:v.state.doc.length,insert:t}});return true})()`);
+  await waitFor(`window.__leafDebug.S.problems.every(p=>p.severity!=='error') && !window.__leafDebug.S.compiling && window.__leafDebug.S.lastCompile.ok`, 40000);
+  const s4 = await state();
+  add('errors clear after fix and recompile', !s4.problems.some((p) => p.severity === 'error'), s4.problems.slice(0, 2));
+
+  // ----------------------------------------------------------- forward sync --
+  await js(`(async()=>{const d=window.__leafDebug;
+    const line=(d.S.outline[1]||d.S.outline[0]||{line:1}).line;
+    d.editor.jumpTo(line,1);await d.forwardSync();return line})()`);
+  await sleep(500);
+  const fwd = await js(`(()=>{const d=window.__leafDebug;return {hits:document.querySelectorAll('.sync-hit').length,hit:d.pdf.lastHit||null,page:d.pdf.currentPage(),scroll:document.getElementById('pdf-scroll').scrollTop,scale:d.pdf.scale}})()`);
+  add('forward sync resolves a hit and paints it', fwd.hit && fwd.hit.page === 1 && fwd.hits >= 1, fwd);
+  add('forward sync scrolls the preview to the hit', fwd.scroll > 60, fwd);
+  await shot('03-sync');
+
+  // ----------------------------------------------------------- inverse sync --
+  await js(`(async()=>{const d=window.__leafDebug;d.editor.jumpTo(1,1);await d.inverseSync({page:1,x:306,y:300});return true})()`);
+  await sleep(700);
+  const inv = await js(`(()=>{const d=window.__leafDebug;return {file:d.S.activeTab,line:d.editor.cursor().line}})()`);
+  add('double-click inverse sync returns a source line', inv.line >= 5 && inv.line <= 45, inv);
+
+  // -------------------------------------------------------------- engines --
+  for (const engine of ['xelatex', 'lualatex', 'pdflatex']) {
+    await js(`window.__leafDebug.setEngine('${engine}')`);
+    const done = await waitFor(`window.__leafDebug.S.lastCompile && window.__leafDebug.S.lastCompile.engine==='${engine}' && !window.__leafDebug.S.compiling`, 60000);
+    const st = await state();
+    add(`${engine} compiles this document`, done && st.last && st.last.ok === true, st.last);
+  }
+
+  // --------------------------------------------------------- file workflow --
+  const created = await js(`(async()=>{const d=window.__leafDebug;
+    try { await d.api.create(d.S.root,'notes.tex','file'); } catch(e){}
+    await d.rescan();
+    const rows=[...document.querySelectorAll('#tree .tree-row')];
+    const row=rows.find(r=>r.querySelector('.tree-name') && r.querySelector('.tree-name').textContent==='notes.tex');
+    if(row) row.click();
+    await new Promise(r=>setTimeout(r,500));
+    return {files:d.S.fileList.length,tabs:d.S.tabs.length,active:d.S.activeTab};
+  })()`);
+  add('new file appears in the tree and opens in a tab', created.tabs === 2 && created.active === 'notes.tex', created);
+
+  const modal = await js(`(()=>{const d=window.__leafDebug;d.openNewModal();
+    const back=document.getElementById('modal-backdrop');
+    const shown=!back.classList.contains('hidden');
+    document.querySelectorAll('#template-grid .tpl').forEach(b=>{if(b.dataset.tpl==='beamer')b.click()});
+    const chosen=document.querySelector('#template-grid .tpl.active').dataset.tpl;
+    back.classList.add('hidden');
+    return {shown,chosen}})()`);
+  add('new-project dialog opens and selects a template', modal.shown === true && modal.chosen === 'beamer', modal);
+
+  await js(`(async()=>{const d=window.__leafDebug; try{await d.api.remove(d.S.root,'notes.tex')}catch(e){}; await d.rescan(); return true})()`);
+
+  // ---------------------------------------------------------------- layout --
+  await js(`(()=>{document.documentElement.style.setProperty('--side-w','240px');
+    window.__leafDebug.S.settings.sideWidth=240;return true})()`);
+  await sleep(200);
+  const before = await js(`document.getElementById('sidebar').getBoundingClientRect().width`);
+  await js(`(()=>{const g=document.getElementById('gutter-left');const r=g.getBoundingClientRect();
+    const opt=(t,x)=>({bubbles:true,pointerId:1,clientX:x,clientY:r.top+40,button:0});
+    g.dispatchEvent(new PointerEvent('pointerdown',opt('pointerdown',r.left+2)));
+    g.dispatchEvent(new PointerEvent('pointermove',opt('pointermove',r.left+66)));
+    g.dispatchEvent(new PointerEvent('pointerup',opt('pointerup',r.left+66)));
+    return true})()`);
+  await sleep(400);
+  const after = await js(`document.getElementById('sidebar').getBoundingClientRect().width`);
+  add('sidebar gutter drag resizes the panel', Math.abs(after - before - 66) < 12, { before, after });
+
+  await js(`document.getElementById('btn-sidebar').click()`);
+  const collapsed = await js(`document.getElementById('app').classList.contains('side-collapsed')`);
+  await js(`document.getElementById('btn-sidebar').click()`);
+  add('sidebar toggles', collapsed === true);
+
+  await js(`document.getElementById('zoom-in').click()`);
+  const zoomed = await js(`window.__leafDebug.pdf.scale`);
+  add('zoom control changes scale', zoomed > 1, { scale: zoomed });
+  await js(`document.getElementById('zoom-fit').click()`);
+
+  const persisted = JSON.parse(fss.readFileSync(path.join(app.getPath('userData'), 'leaf-state.json'), 'utf8'));
+  add('layout persists to state file', Math.abs((persisted.settings.sideWidth || 0) - after) < 12, persisted.settings);
+
+  await js(`document.getElementById('side-tabs').querySelector('[data-view="outline"]').click()`);
+  await sleep(300);
+  await shot('04-outline');
+
+  // ------------------------------------------------------------- templates --
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'leaf-tpl-'));
+  for (const tpl of ['article', 'report', 'beamer', 'letter', 'blank']) {
+    const dir = path.join(tmp, tpl);
+    await fs.mkdir(dir, { recursive: true });
+    await scaffold(dir, tpl, 'Demo ' + tpl);
+    const files = await fs.readdir(dir);
+    const mainFile = files.find((f) => f.endsWith('.tex'));
+    const res = await tex.runCompile({ root: dir, mainFile, engine: 'auto' });
+    add(`template "${tpl}" compiles clean`, res.ok === true, { exit: res.code, problems: res.problems.slice(0, 2), file: mainFile });
+  }
+
+  await js(`(()=>{document.documentElement.style.setProperty('--side-w','234px');
+    window.__leafDebug.S.settings.sideWidth=234;
+    window.__leafDebug.api.state.patch({settings:{sideWidth:234,sideCollapsed:false,pdfWidth:46}});return true})()`);
+  await js(`document.getElementById('side-tabs').querySelector('[data-view="files"]').click()`);
+  await js(`window.__leafDebug.openDrawer('log')`);
+  await sleep(300);
+  await shot('05-final');
+
+  return finish(results);
+}
+
+function finish(results) {
+  const ok = results.every((r) => r.pass);
+  fss.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify({ ok, results }, null, 2));
+  console.log(`[e2e] ${ok ? 'ALL PASS' : 'FAILURES'} — ${results.filter((r) => r.pass).length}/${results.length}`);
+  setTimeout(() => app.exit(ok ? 0 : 1), 400);
+  return { ok, results };
+}
+
+module.exports = { run };
