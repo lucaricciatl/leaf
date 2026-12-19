@@ -39,6 +39,7 @@
     "appId": "com.lucaricci.leaf",
     "productName": "Leaf",
     "asar": true,
+    "afterPack": "tools/after-pack.js",
     "files": [
       "dist/**/*",
       "electron/**/*",
