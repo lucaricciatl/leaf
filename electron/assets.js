@@ -127,6 +127,26 @@ async function importFiles(root, destRel, sources) {
   return { imported, skipped };
 }
 
+// Write browser uploads (name + Buffer) into root/destRel, with the same
+// collision handling as a desktop import. Used by the web host, which cannot
+// see the client's filesystem.
+async function saveUploads(root, destRel, uploads) {
+  root = path.resolve(root);
+  const destAbs = safeJoin(root, destRel);
+  await fs.mkdir(destAbs, { recursive: true });
+  const imported = [];
+  const skipped = [];
+  for (const u of uploads || []) {
+    const name = String((u && u.name) || '').trim();
+    const data = u && u.data;
+    if (!name || !data || !data.length) { skipped.push({ name, reason: 'empty' }); continue; }
+    const target = await uniqueName(destAbs, name);
+    await fs.writeFile(target, data);
+    imported.push(record(root, target, data.length));
+  }
+  return { imported, skipped };
+}
+
 // Relative reference from the document that will contain \includegraphics.
 // LaTeX resolves image paths against the main file's folder.
 function texRef(fromFile, assetRel) {
@@ -146,4 +166,4 @@ function figureLabel(name) {
   return 'fig:' + (slug || 'figure');
 }
 
-module.exports = { IMAGE_EXT, GRAPHICS_READY, isImage, extOf, safeJoin, uniqueName, importFiles, texRef, figureLabel, toPosix };
+module.exports = { IMAGE_EXT, GRAPHICS_READY, isImage, extOf, safeJoin, uniqueName, importFiles, saveUploads, texRef, figureLabel, toPosix };

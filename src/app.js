@@ -1591,24 +1591,39 @@ function wireUI() {
 
 // Drag & drop: files land next to the folder you drop them on; images dropped
 // on the document are imported into assets/ and inserted as figures.
-async function dropFiles(paths, el) {
-  if (!paths.length) return [];
+// Desktop drops carry real paths; a browser drop only carries File objects, so
+// the same payload can be uploaded through the web host instead.
+async function pushAssets(dest, items) {
+  if (!items.length) return { imported: [], files: null };
+  const desktop = typeof items[0] === 'string';
+  if (desktop) return api.importFiles(S.root, dest, items);
+  if (!api.uploadFiles) throw new Error('this build cannot upload files');
+  return api.uploadFiles(S.root, dest, items);
+}
+
+async function dropFiles({ paths = [], files = [] }, el) {
+  const all = [...paths, ...files];
+  if (!all.length) return [];
   if (!S.root) { toast('Open a project first, then drop files on the window'); return []; }
+  const nameOf = (x) => (typeof x === 'string' ? x : x.name);
   const dirRow = el && el.closest('#tree .tree-row[data-dir]');
-  if (dirRow) return importPaths(paths, { dest: dirRow.dataset.path });
-  const images = paths.filter((p) => isImage(p));
-  const others = paths.filter((p) => !isImage(p));
-  let out = [];
-  if (others.length) out = out.concat((await importPaths(others, { dest: '' })) || []);
-  if (images.length) {
-    // Dropping on the sidebar files images away; dropping on the document inserts them.
-    const insert = !(el && el.closest('#sidebar'));
-    const res = insert
-      ? await importPaths(images, { dest: 'assets', insert: true })
-      : await importPaths(images, { dest: '' });
-    out = out.concat(res || []);
+  if (dirRow) return afterImport(await pushAssets(dirRow.dataset.path, all), { insert: false });
+  const images = all.filter((x) => isImage(nameOf(x)));
+  const others = all.filter((x) => !isImage(nameOf(x)));
+  const insert = images.length > 0 && !(el && el.closest('#sidebar'));
+  let imported = [];
+  let tree = null;
+  if (others.length) {
+    const r = (await pushAssets('', others)) || {};
+    imported = imported.concat(r.imported || []);
+    tree = r.files || tree;
   }
-  return out;
+  if (images.length) {
+    const r = (await pushAssets(insert ? 'assets' : '', images)) || {};
+    imported = imported.concat(r.imported || []);
+    tree = r.files || tree;
+  }
+  return afterImport({ imported, files: tree || S.files }, { insert });
 }
 
 function wireDrop() {
@@ -1662,13 +1677,20 @@ function wireDrop() {
     clearMark();
     const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
     const paths = [];
+    const blobs = [];
     for (const f of files) {
       let p = '';
-      try { p = api.pathForFile(f) || ''; } catch (_) { p = ''; }
-      if (p) paths.push(p);
+      try { p = api.pathForFile ? (api.pathForFile(f) || '') : ''; } catch (_) { p = ''; }
+      if (p) paths.push(p); else blobs.push(f);
     }
-    if (!paths.length) { toast('Could not read the dropped files'); return; }
-    dropFiles(paths, targetOf(e)).catch((err) => toast('Could not add files: ' + err.message));
+    if (!paths.length && !blobs.length) {
+      const items = Array.from((e.dataTransfer && e.dataTransfer.items) || []);
+      toast(items.some((i) => i.kind === 'file')
+        ? 'Folders can’t be dropped in the browser — drop files, or use the ↑ button'
+        : 'Could not read the dropped files', 3600);
+      return;
+    }
+    dropFiles({ paths, files: blobs }, targetOf(e)).catch((err) => toast('Could not add files: ' + err.message));
   }, true);
 }
 

@@ -67,6 +67,8 @@ have installed (`latexmk` + `synctex`).
 - `\includegraphics{…}` paths are written relative to the document that receives
   them, so figures work from section files too. `.svg`/`.eps` are imported and
   previewed but inserted commented out: pdfLaTeX cannot read them directly.
+- In the browser-hosted build (`leaf-web`) drops are uploaded instead of copied from
+  disk, and dropped folders are not supported — see `/root/apps/leaf-web/README.md`.
 
 **Margin notes and comments** (Insert menu, or the Notes sidebar)
 - `⌘⌥M` inserts `\marginpar{\raggedright\footnotesize …}` at the cursor line from a

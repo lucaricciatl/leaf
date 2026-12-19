@@ -62,6 +62,16 @@ const check = (name, cond, extra) => {
   const f3 = await assets.importFiles(project, 'assets', [empty]);
   check('empty folders are reported as skipped', f3.imported.length === 0 && f3.skipped.length === 1, f3.skipped);
 
+  // --- browser uploads go through the shared, collision-safe writer
+  const upload = await assets.saveUploads(project, 'assets', [{ name: 'up.png', data: Buffer.from([1, 2, 3]) }]);
+  check('saveUploads writes bytes and reports the project path', upload.imported.length === 1 && upload.imported[0].path === 'assets/up.png', upload.imported);
+  const again = await assets.saveUploads(project, 'assets', [{ name: 'up.png', data: Buffer.from([4]) }]);
+  check('saveUploads never overwrites', again.imported[0].path === 'assets/up-1.png', again.imported[0].path);
+  const sanitized = await assets.saveUploads(project, 'assets', [{ name: '../../evil.png', data: Buffer.from([5]) }]);
+  check('saveUploads strips directory components from names', sanitized.imported[0].path === 'assets/evil.png', sanitized.imported[0].path);
+  const emptyUp = await assets.saveUploads(project, 'assets', [{ name: 'zero.png', data: Buffer.alloc(0) }]);
+  check('saveUploads skips empty uploads', emptyUp.imported.length === 0 && emptyUp.skipped.length === 1, emptyUp.skipped);
+
   // --- path traversal is refused
   let escaped = false;
   try { await assets.importFiles(project, '../outside', [src]); } catch (_) { escaped = true; }
