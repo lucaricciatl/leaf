@@ -3,7 +3,31 @@ import { createEditor, setCompletionContext } from './editor.js';
 import { PdfView } from './pdfview.js';
 import { buildOutline, collectLabels, collectCitations, documentWords } from './tex.js';
 
-const api = window.leaf;
+// The browser build gets its `window.leaf` from a shim (/webapi.js) served next
+// to this bundle. A long-lived tab can end up running a newer bundle against an
+// older shim, which only shows up the moment a newer call is used ("this build
+// cannot upload files"). Pull a fresh shim once instead of failing.
+let api = window.leaf;
+let shimRepairTried = false;
+
+async function ensureShim(names) {
+  const has = (n) => !!api && typeof api[n] === 'function';
+  const missing = (names || []).filter((n) => !has(n));
+  if (!missing.length) return true;
+  if (shimRepairTried) return false;
+  // The desktop app has no shim: its bridge is baked into the app.
+  if (api && api.pathForFile) return false;
+  shimRepairTried = true;
+  await new Promise((resolve) => {
+    const s = document.createElement('script');
+    s.src = '/webapi.js?v=' + Date.now();
+    s.onload = resolve;
+    s.onerror = resolve;
+    document.head.appendChild(s);
+  });
+  api = window.leaf || api;
+  return (names || []).every(has);
+}
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 const fmt = (n) => n.toLocaleString('en-US');
@@ -1654,8 +1678,11 @@ async function pushAssets(dest, items) {
     files = r.files || files;
   }
   if (blobs.length) {
-    if (!api.uploadFiles) {
-      throw new Error('this build cannot upload files — drag the file in from Finder, or use the ↑ button');
+    // A tab that has been open across a deploy can hold an older shim than this
+    // bundle; repair it once rather than refusing the drop.
+    if (typeof api.uploadFiles !== 'function') await ensureShim(['uploadFiles']);
+    if (typeof api.uploadFiles !== 'function') {
+      throw new Error('this build cannot upload files — reload the page (Ctrl+Shift+R) to finish loading the app');
     }
     const bytes = blobs.reduce((a, f) => a + (f && f.size ? f.size : 0), 0);
     if (bytes > 4 * 1024 * 1024) {
@@ -1907,8 +1934,14 @@ async function pickProject() {
 }
 
 // Debug/automation surface (used by the E2E harness and DevTools).
+// Repair a stale browser shim at boot, so the pickers work before the first
+// drop has to discover the mismatch.
+if (api && typeof api.uploadFiles !== 'function') {
+  if (window.leaf && !window.leaf.pathForFile) ensureShim(['uploadFiles']).catch(() => {});
+}
+
 window.__leafDebug = {
-  S, editor, pdf, api, compile, openFile, forwardSync, inverseSync, setEngine,
+  S, editor, pdf, get api() { return api; }, compile, openFile, forwardSync, inverseSync, setEngine,
   saveActive, refreshSymbols, openDrawer, setDrawerTab, showTreeMenu,
   rescan, openNewModal, toast, openProject, closeProject, applySettings,
   patchSettings, termRun, showModal, hideModals,
