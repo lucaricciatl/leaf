@@ -1624,6 +1624,12 @@ async function pushAssets(dest, items) {
   const desktop = typeof items[0] === 'string';
   if (desktop) return api.importFiles(S.root, dest, items);
   if (!api.uploadFiles) throw new Error('this build cannot upload files');
+  const bytes = items.reduce((a, f) => a + (typeof f === 'object' && f.size ? f.size : 0), 0);
+  if (bytes > 4 * 1024 * 1024) {
+    // Encoding and posting tens of megabytes takes a moment: say so instead of
+    // looking frozen.
+    toast(`Uploading ${items.length} file${items.length === 1 ? '' : 's'} (${Math.round(bytes / 1048576)} MB)…`, 120000);
+  }
   return api.uploadFiles(S.root, dest, items);
 }
 
