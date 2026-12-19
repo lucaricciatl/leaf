@@ -127,9 +127,22 @@ async function importFiles(root, destRel, sources) {
   return { imported, skipped };
 }
 
+// A dropped folder arrives as "figures/plot.png": keep the structure, but drop
+// traversal, empty segments and junk directories so an upload can never escape
+// the project folder.
+function cleanRel(name) {
+  const parts = String(name || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((s) => s.trim())
+    .filter((s) => s && s !== '.' && s !== '..' && !SKIP_DIRS.has(s));
+  return parts.join('/');
+}
+
 // Write browser uploads (name + Buffer) into root/destRel, with the same
 // collision handling as a desktop import. Used by the web host, which cannot
-// see the client's filesystem.
+// see the client's filesystem. A name may carry a relative path, so a folder
+// dropped on the window keeps its tree.
 async function saveUploads(root, destRel, uploads) {
   root = path.resolve(root);
   const destAbs = safeJoin(root, destRel);
@@ -137,10 +150,16 @@ async function saveUploads(root, destRel, uploads) {
   const imported = [];
   const skipped = [];
   for (const u of uploads || []) {
-    const name = String((u && u.name) || '').trim();
+    const rel = cleanRel(u && u.name);
     const data = u && u.data;
-    if (!name || !data || !data.length) { skipped.push({ name, reason: 'empty' }); continue; }
-    const target = await uniqueName(destAbs, name);
+    if (!rel || !data || !data.length) {
+      skipped.push({ name: String((u && u.name) || ''), reason: data && data.length ? 'bad name' : 'empty' });
+      continue;
+    }
+    const dirRel = path.posix.dirname(rel);
+    const dir = dirRel === '.' ? destAbs : safeJoin(destAbs, dirRel);
+    await fs.mkdir(dir, { recursive: true });
+    const target = await uniqueName(dir, path.posix.basename(rel));
     await fs.writeFile(target, data);
     imported.push(record(root, target, data.length));
   }
@@ -166,4 +185,4 @@ function figureLabel(name) {
   return 'fig:' + (slug || 'figure');
 }
 
-module.exports = { IMAGE_EXT, GRAPHICS_READY, isImage, extOf, safeJoin, uniqueName, importFiles, saveUploads, texRef, figureLabel, toPosix };
+module.exports = { IMAGE_EXT, GRAPHICS_READY, isImage, extOf, safeJoin, uniqueName, importFiles, saveUploads, cleanRel, texRef, figureLabel, toPosix };

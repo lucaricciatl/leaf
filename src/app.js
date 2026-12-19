@@ -29,6 +29,7 @@ const S = {
   gen: 0,
   version: '',
   build: '',
+  commit: '',
   booted: false,
 };
 const pendingOpens = new Map();
@@ -287,10 +288,15 @@ function debounce(key, ms, fn) {
   try {
     S.build = api.build ? String((await api.build()) || '') : '';
   } catch (_) { S.build = ''; }
+  try {
+    S.commit = api.commit ? String((await api.commit()) || '') : '';
+  } catch (_) { S.commit = ''; }
   if (S.version) {
     const v = $('#app-version');
     v.textContent = 'v' + S.version;
-    v.title = 'Leaf v' + S.version + (S.build ? ' · build ' + S.build : '');
+    v.title = 'Leaf v' + S.version
+      + (S.commit ? ' · ' + S.commit : '')
+      + (S.build ? ' · build ' + S.build : '');
   }
   applySettings();
   renderRecents();
@@ -596,6 +602,7 @@ function showTreeMenu(e, node) {
     },
   });
   items.push({ label: 'Add Files…', run: () => addFiles({ dest: dir }) });
+  if (api.addFolder) items.push({ label: 'Add Folder…', run: () => addFiles({ dest: dir, kind: 'folder' }) });
   items.push({ sep: true });
   if (node.type === 'file' && isTex(node.path) && node.path !== S.mainFile) {
     items.push({
@@ -815,7 +822,11 @@ function figureBlock(asset) {
 async function addFiles({ dest = '', kind = null, insert = false } = {}) {
   if (!S.root) { toast('Open a project first'); return []; }
   let res;
-  try { res = await api.addFiles(S.root, dest, kind); }
+  try {
+    res = kind === 'folder' && api.addFolder
+      ? await api.addFolder(S.root, dest)
+      : await api.addFiles(S.root, dest, kind);
+  }
   catch (e) { toast('Could not add files: ' + e.message); return []; }
   if (!res) return [];
   return afterImport(res, { insert });
@@ -1616,12 +1627,75 @@ async function pushAssets(dest, items) {
   return api.uploadFiles(S.root, dest, items);
 }
 
+// A dropped folder reaches the browser only as a webkitGetAsEntry() tree, so
+// walk it here: every file keeps its path inside the folder, and the server
+// re-creates that structure under the drop target.
+const SKIP_DIR_NAMES = new Set(['.git', 'node_modules', '.leaf-build', '.cache', '__pycache__', '.Trash', 'venv', '.venv']);
+
+function readEntries(reader) {
+  return new Promise((resolve, reject) => {
+    const all = [];
+    const step = () => reader.readEntries((batch) => {
+      if (!batch.length) return resolve(all);
+      all.push(...batch);
+      step();
+    }, reject);
+    step();
+  });
+}
+
+async function walkEntry(entry, prefix, out, depth = 0) {
+  if (!entry || depth > 8) return;
+  if (entry.isFile) {
+    try {
+      const f = await new Promise((res, rej) => entry.file(res, rej));
+      f.leafRel = prefix + f.name;
+      if (f.size) out.push(f);
+    } catch (_) {}
+    return;
+  }
+  if (!entry.isDirectory || SKIP_DIR_NAMES.has(entry.name)) return;
+  let kids = [];
+  try { kids = await readEntries(entry.createReader()); } catch (_) { kids = []; }
+  for (const k of kids) await walkEntry(k, prefix + entry.name + '/', out, depth + 1);
+}
+
+async function readDropped(dt) {
+  const paths = [];
+  const blobs = [];
+  const files = Array.from((dt && dt.files) || []);
+  // Desktop drops carry real filesystem paths: the main process copies them.
+  if (api.pathForFile) {
+    for (const f of files) {
+      let p = '';
+      try { p = api.pathForFile(f) || ''; } catch (_) { p = ''; }
+      if (p) paths.push(p); else blobs.push(f);
+    }
+    return { paths, blobs };
+  }
+  // Browser: items expose folders; fall back to the flat list when they don't.
+  const entries = [];
+  for (const it of Array.from((dt && dt.items) || [])) {
+    if (it.kind !== 'file' || !it.webkitGetAsEntry) continue;
+    try { const e = it.webkitGetAsEntry(); if (e) entries.push(e); } catch (_) {}
+  }
+  for (const e of entries) await walkEntry(e, '', blobs);
+  if (!blobs.length) blobs.push(...files);
+  return { paths, blobs };
+}
+
 async function dropFiles({ paths = [], files = [] }, el) {
   const all = [...paths, ...files];
   if (!all.length) return [];
   if (!S.root) { toast('Open a project first, then drop files on the window'); return []; }
   const nameOf = (x) => (typeof x === 'string' ? x : x.name);
   const dirRow = el && el.closest('#tree .tree-row[data-dir]');
+  // A folder drop keeps its own structure, so it always lands where it was dropped.
+  const folderDrop = all.some((x) => typeof x !== 'string' && typeof x.leafRel === 'string' && x.leafRel.includes('/'));
+  if (folderDrop) {
+    const dest = dirRow ? dirRow.dataset.path : '';
+    return afterImport(await pushAssets(dest, all), { insert: false });
+  }
   if (dirRow) return afterImport(await pushAssets(dirRow.dataset.path, all), { insert: false });
   const images = all.filter((x) => isImage(nameOf(x)));
   const others = all.filter((x) => !isImage(nameOf(x)));
@@ -1660,7 +1734,7 @@ function wireDrop() {
   window.addEventListener('dragenter', (e) => {
     if (!hasFiles(e)) return;
     e.preventDefault();
-    setHint(S.root ? 'Drop to add files to this project' : 'Open a project first, then drop files here');
+    setHint(S.root ? 'Drop to add files or a folder to this project' : 'Open a project first, then drop files here');
     document.body.classList.add('dragging-files');
   }, true);
 
@@ -1679,7 +1753,7 @@ function wireDrop() {
     setHint(!S.root
       ? 'Open a project first, then drop files here'
       : dirRow ? 'Drop into ' + dirRow.dataset.path + '/'
-      : 'Drop to add files to this project');
+      : 'Drop to add files or a folder to this project');
   }, true);
 
   window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) clearMark(); }, true);
@@ -1690,22 +1764,13 @@ function wireDrop() {
     e.preventDefault();
     e.stopPropagation();
     clearMark();
-    const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
-    const paths = [];
-    const blobs = [];
-    for (const f of files) {
-      let p = '';
-      try { p = api.pathForFile ? (api.pathForFile(f) || '') : ''; } catch (_) { p = ''; }
-      if (p) paths.push(p); else blobs.push(f);
-    }
-    if (!paths.length && !blobs.length) {
-      const items = Array.from((e.dataTransfer && e.dataTransfer.items) || []);
-      toast(items.some((i) => i.kind === 'file')
-        ? 'Folders can’t be dropped in the browser — drop files, or use the ↑ button'
-        : 'Could not read the dropped files', 3600);
-      return;
-    }
-    dropFiles({ paths, files: blobs }, targetOf(e)).catch((err) => toast('Could not add files: ' + err.message));
+    readDropped(e.dataTransfer).then(({ paths, blobs }) => {
+      if (!paths.length && !blobs.length) {
+        toast('Could not read the dropped files — try the ↑ button instead', 3600);
+        return;
+      }
+      return dropFiles({ paths, files: blobs }, targetOf(e));
+    }).catch((err) => toast('Could not add files: ' + err.message));
   }, true);
 }
 
