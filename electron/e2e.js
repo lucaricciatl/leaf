@@ -152,6 +152,78 @@ async function run(win, { project }) {
 
   await js(`(async()=>{const d=window.__leafDebug; try{await d.api.remove(d.S.root,'notes.tex')}catch(e){}; await d.rescan(); return true})()`);
 
+  // ---------------------------------------------------------------- assets --
+  // Files dropped on Leaf are imported with the same IPC the open dialog uses.
+  const dropDir = await fs.mkdtemp(path.join(os.tmpdir(), 'leaf-drop-'));
+  const dropPng = path.join(dropDir, 'plot.png');
+  const dropBib = path.join(dropDir, 'e2e-refs.bib');
+  await fs.writeFile(dropPng, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+  await fs.writeFile(dropBib, '@article{e2ekey, title={Dropped}, author={Leaf}, year={2026}}\n');
+  const labelText = JSON.stringify('\\label{fig:plot}');
+  const refText = JSON.stringify('assets/plot.png');
+
+  const assets = await js(`(async()=>{const d=window.__leafDebug;
+    await d.openFile(d.S.mainFile);
+    d.editor.jumpTo((d.S.outline[d.S.outline.length-1]||{line:20}).line,1);
+    const imported=await d.importPaths([${JSON.stringify(dropPng)}],{dest:'assets',insert:true});
+    await new Promise(r=>setTimeout(r,500));
+    const doc=d.editor.getDoc();
+    await d.compile({});
+    return {imported:imported.map(f=>f.path), hasRef:doc.includes(${refText}), hasLabel:doc.includes(${labelText}),
+            copied:${JSON.stringify(dropPng)}, tree:[...document.querySelectorAll('#tree .tree-row')].some(r=>r.dataset.path==='assets/plot.png'),
+            active:d.S.activeTab, problems:d.S.problems.map(p=>p.msg||p.message), pages:d.S.pdfPages}})()`);
+  const mainText = await fs.readFile(path.join(fixture, 'e2e-paper.tex'), 'utf8');
+  const graphicxUses = (mainText.match(/\\usepackage(\[[^\]]*\])?\{[^}]*graphicx[^}]*\}/g) || []).length;
+  const copiedBytes = await fs.readFile(path.join(fixture, 'assets', 'plot.png'));
+  add('dropped image is copied into the project', assets.imported.length === 1 && assets.imported[0] === 'assets/plot.png' && copiedBytes.length > 50 && assets.tree === true, assets.imported);
+  add('image import inserts a figure with a reference and label', assets.hasRef === true && assets.hasLabel === true, assets);
+  add('figure insertion adds graphicx once (no duplicate preamble lines)', graphicxUses === 1, { graphicxUses });
+  add('document with an imported figure compiles clean', assets.problems.length === 0 && assets.pages >= 1, { problems: assets.problems, pages: assets.pages });
+  add('figure insertion keeps the current tab active', assets.active === 'e2e-paper.tex', { active: assets.active });
+
+  const preview = await js(`(async()=>{const d=window.__leafDebug;
+    const row=[...document.querySelectorAll('#tree .tree-row')].find(r=>r.dataset.path==='assets/plot.png');
+    if(!row) return {missing:true};
+    row.click();
+    await new Promise(r=>setTimeout(r,700));
+    const box=document.getElementById('asset-preview');
+    const img=document.getElementById('ap-img');
+    const out={shown:!box.classList.contains('hidden'), src:(img.getAttribute('src')||'').slice(0,22),
+               meta:document.getElementById('ap-meta').textContent, name:document.getElementById('ap-name').textContent,
+               track:d.S.previewPath, activeTab:d.S.activeTab};
+    document.getElementById('ap-close').click();
+    await new Promise(r=>setTimeout(r,250));
+    out.closed=box.classList.contains('hidden');
+    return out})()`);
+  add('clicking an image opens an inline preview with its data URL', preview.shown === true && preview.src.startsWith('data:image/png') && preview.track === 'assets/plot.png', preview);
+  add('image preview reports pixel dimensions and closes', /\d+ × \d+/.test(preview.meta || '') && preview.closed === true, preview);
+
+  const usePreview = await js(`(async()=>{const d=window.__leafDebug;const BS=String.fromCharCode(92);
+    const count=(t)=>t.split(BS+'includegraphics').length-1;
+    await d.previewAsset('assets/plot.png');
+    await new Promise(r=>setTimeout(r,500));
+    const before=count(d.editor.getDoc());
+    document.getElementById('ap-insert').click();
+    await new Promise(r=>setTimeout(r,700));
+    return {before, after:count(d.editor.getDoc()), closed:document.getElementById('asset-preview').classList.contains('hidden'),
+            active:d.S.activeTab}})()`);
+  add('Insert figure from the preview writes into the active document', usePreview.after === usePreview.before + 1 && usePreview.closed === true, usePreview);
+
+  const bib = await js(`(async()=>{const d=window.__leafDebug;
+    await d.openFile(d.S.mainFile);
+    const imported=await d.importPaths([${JSON.stringify(dropBib)}],{dest:''});
+    await new Promise(r=>setTimeout(r,400));
+    const row=[...document.querySelectorAll('#tree .tree-row')].find(r=>r.dataset.path==='e2e-refs.bib');
+    if(row) row.click();
+    await new Promise(r=>setTimeout(r,600));
+    const out={imported:imported.map(f=>f.path), active:d.S.activeTab, preview:d.S.previewPath,
+               text:d.editor.getDoc().includes('@article'), tabs:d.S.tabs.length};
+    await d.openFile(d.S.mainFile);
+    return out})()`);
+  add('non-image files import and open in the editor as text', bib.imported[0] === 'e2e-refs.bib' && bib.active === 'e2e-refs.bib' && bib.text === true && bib.preview === null, bib);
+
+  await shot('08-assets');
+
   // -------------------------------------------------------------- settings --
   const settings = await js(`(async()=>{const d=window.__leafDebug;
     d.showModal('modal-settings');
@@ -322,9 +394,10 @@ async function run(win, { project }) {
   await js(`document.getElementById('btn-sidebar').click()`);
   add('sidebar toggles', collapsed === true);
 
+  const zoomBefore = await js(`window.__leafDebug.pdf.scale`);
   await js(`document.getElementById('zoom-in').click()`);
   const zoomed = await js(`window.__leafDebug.pdf.scale`);
-  add('zoom control changes scale', zoomed > 1, { scale: zoomed });
+  add('zoom control changes scale', zoomed > zoomBefore * 1.05, { before: zoomBefore, after: zoomed });
   await js(`document.getElementById('zoom-fit').click()`);
 
   const persisted = JSON.parse(fss.readFileSync(path.join(app.getPath('userData'), 'leaf-state.json'), 'utf8'));

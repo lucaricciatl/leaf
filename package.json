@@ -9,7 +9,8 @@
     "dev": "node build.mjs --watch",
     "dist": "node build.mjs --clean && electron-builder --mac --arm64",
     "pack": "node build.mjs --clean && electron-builder --dir",
-    "e2e": "node build.mjs --clean && LEAF_E2E=1 electron ."
+    "e2e": "node build.mjs --clean && LEAF_E2E=1 electron .",
+    "test:assets": "node tools/asset-test.js"
   },
   "keywords": [],
   "author": {

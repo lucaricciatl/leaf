@@ -12,6 +12,7 @@ const S = {
   root: null, name: '', mainFile: null, files: [], fileList: [],
   tabs: [], activeTab: null, contents: new Map(),
   pdfRel: null, pdfPages: 0, currentPage: 1,
+  previewPath: null,
   compiling: false, compileToken: 0, lastCompile: null,
   problems: [], log: '',
   outline: [], labels: [], citations: [], words: 0, comments: [],
@@ -247,7 +248,25 @@ const dirOf = (p) => { const i = (p || '').lastIndexOf('/'); return i < 0 ? '' :
 const stem = (p) => base(p).replace(/\.[^.]+$/, '');
 const isTex = (p) => /\.tex$/i.test(p || '');
 const isBib = (p) => /\.bib$/i.test(p || '');
-const textualPath = (p) => /\.(tex|bib|cls|sty|md|txt|csv)$/i.test(p || '');
+const textualPath = (p) => /\.(tex|bib|cls|sty|md|txt|csv|json|ya?ml|toml|cfg|dat|ltx|bst)$/i.test(p || '');
+const IMAGE_RE = /\.(png|jpe?g|gif|bmp|webp|tiff?|svg|eps|pdf)$/i;
+const PREVIEWABLE_RE = /\.(png|jpe?g|gif|bmp|webp|tiff?|svg)$/i;
+const isImage = (p) => IMAGE_RE.test(p || '');
+const isPreviewable = (p) => PREVIEWABLE_RE.test(p || '');
+
+// Path of `target` as LaTeX should see it from the document in `fromFile`.
+function relRef(fromFile, target) {
+  const from = dirOf(fromFile).split('/').filter(Boolean);
+  const to = String(target).split('/').filter(Boolean);
+  let i = 0;
+  while (i < from.length && i < to.length - 1 && from[i] === to[i]) i++;
+  return [...Array(from.length - i).fill('..'), ...to.slice(i)].join('/');
+}
+
+function expandPath(p) {
+  const parts = (p || '').split('/').filter(Boolean);
+  for (let i = 1; i <= parts.length; i++) S.expanded.add(parts.slice(0, i).join('/'));
+}
 
 function debounce(key, ms, fn) {
   clearTimeout(S.timers[key]);
@@ -352,6 +371,7 @@ function renderRecents() {
 async function openProject(project) {
   if (!project) return;
   if (S.root) { try { await saveActive(); } catch (_) {} }
+  closePreview();
   const gen = ++S.gen;
   S.root = project.root;
   S.name = project.name;
@@ -408,6 +428,7 @@ async function openProject(project) {
 function closeProject() {
   if (!S.root) return;
   saveActive();
+  closePreview();
   S.gen++;
   S.root = null; S.name = ''; S.mainFile = null; S.files = []; S.fileList = [];
   S.tabs = []; S.activeTab = null; S.contents = new Map();
@@ -467,7 +488,9 @@ function renderTree() {
       const row = document.createElement('div');
       row.className = 'tree-row';
       row.style.paddingLeft = 6 + depth * 11 + 'px';
+      row.dataset.path = n.path;
       if (n.type === 'dir') {
+        row.dataset.dir = '1';
         const open = S.expanded.has(n.path);
         row.innerHTML = `<span class="tw ${open ? 'open' : ''}">${CHEV}</span><span class="tree-name"></span>`;
         row.querySelector('.tree-name').textContent = n.name;
@@ -483,14 +506,14 @@ function renderTree() {
         row.innerHTML = `<span class="tw"></span><span class="ext ${ext}"></span><span class="tree-name"></span>`;
         row.querySelector('.ext').textContent = ext.slice(0, 3);
         row.querySelector('.tree-name').textContent = n.name;
-        if (n.path === S.activeTab) row.classList.add('active');
+        if (n.path === S.activeTab || n.path === S.previewPath) row.classList.add('active');
         if (n.path === S.mainFile) {
           const dot = document.createElement('span');
           dot.className = 'main-dot';
           dot.title = 'Root document';
           row.appendChild(dot);
         }
-        row.addEventListener('click', () => openFile(n.path));
+        row.addEventListener('click', () => (isImage(n.path) ? previewAsset(n.path) : openFile(n.path)));
         row.addEventListener('contextmenu', (e) => { e.preventDefault(); showTreeMenu(e, n); });
         root.appendChild(row);
       }
@@ -527,7 +550,17 @@ window.addEventListener('resize', hideMenu);
 function showTreeMenu(e, node) {
   const dir = node.type === 'dir' ? node.path : dirOf(node.path);
   const items = [];
-  if (node.type === 'file') items.push({ label: 'Open', run: () => openFile(node.path) }, { sep: true });
+  if (node.type === 'file') {
+    if (isImage(node.path)) {
+      items.push(
+        { label: 'Preview', run: () => previewAsset(node.path) },
+        { label: 'Insert as Figure', run: () => insertFigures([{ path: node.path, name: node.name, image: true }]) },
+        { sep: true },
+      );
+    } else {
+      items.push({ label: 'Open', run: () => openFile(node.path) }, { sep: true });
+    }
+  }
   items.push({
     label: 'New File…', key: '⌘N',
     run: async () => {
@@ -547,6 +580,7 @@ function showTreeMenu(e, node) {
       await rescan();
     },
   });
+  items.push({ label: 'Add Files…', run: () => addFiles({ dest: dir }) });
   items.push({ sep: true });
   if (node.type === 'file' && isTex(node.path) && node.path !== S.mainFile) {
     items.push({
@@ -741,6 +775,186 @@ function renderPackages(filter = '') {
   if (!rows.length && !q) host.innerHTML = '<div class="prob-empty">No packages match.</div>';
 }
 
+// ---------------------------------------------------------------- assets --
+// Images and other files: import from disk (dialog or drop), preview, insert.
+function texIncludable(p) { return /\.(png|jpe?g|pdf)$/i.test(p || ''); }
+
+function figureLabel(name) {
+  const slug = String(name || 'figure').replace(/\.[^.]+$/, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  return 'fig:' + (slug || 'figure');
+}
+
+function figureBlock(asset) {
+  const ref = relRef(S.activeTab || S.mainFile, asset.path);
+  return [
+    '\\begin{figure}[htbp]',
+    '  \\centering',
+    '  \\includegraphics[width=\\linewidth]{' + ref + '}',
+    '  \\caption{}',
+    '  \\label{' + figureLabel(asset.name || base(asset.path)) + '}',
+    '\\end{figure}',
+  ].join('\n');
+}
+
+async function addFiles({ dest = '', kind = null, insert = false } = {}) {
+  if (!S.root) { toast('Open a project first'); return []; }
+  let res;
+  try { res = await api.addFiles(S.root, dest, kind); }
+  catch (e) { toast('Could not add files: ' + e.message); return []; }
+  if (!res) return [];
+  return afterImport(res, { insert });
+}
+
+async function importPaths(paths, { dest = '', insert = false } = {}) {
+  if (!S.root) { toast('Open a project first'); return []; }
+  const list = (paths || []).filter(Boolean);
+  if (!list.length) return [];
+  let res;
+  try { res = await api.importFiles(S.root, dest, list); }
+  catch (e) { toast('Could not add files: ' + e.message); return []; }
+  if (!res) return [];
+  return afterImport(res, { insert });
+}
+
+async function afterImport(res, { insert }) {
+  const imported = res.imported || [];
+  S.files = res.files || S.files;
+  S.fileList = flattenFiles(S.files);
+  for (const f of imported) expandPath(dirOf(f.path));
+  renderTree();
+  updateCounts();
+  await refreshSymbols();
+  showSideView('files');
+  if (imported.length && insert) await insertFigures(imported);
+  else if (imported.length) {
+    const folder = dirOf(imported[0].path);
+    toast(`Added ${imported.length} file${imported.length === 1 ? '' : 's'}${folder ? ' to ' + folder + '/' : ''}`);
+  } else toast('Nothing was added');
+  return imported;
+}
+
+async function insertFigures(list) {
+  const figs = (list || []).filter((f) => f && isImage(f.path));
+  if (!figs.length) { toast('Only images can be inserted as figures'); return false; }
+  if (!S.root || !S.mainFile) { toast('Open a project first'); return false; }
+  if (!S.activeTab || !isTex(S.activeTab)) await openFile(S.mainFile);
+  if (!S.activeTab) return false;
+  await ensurePackage('graphicx');
+
+  const usable = figs.filter((f) => texIncludable(f.path));
+  const odd = figs.filter((f) => !texIncludable(f.path));
+  const blocks = usable.map(figureBlock);
+  for (const f of odd) {
+    blocks.push([
+      `% ${f.path} — pdfLaTeX cannot include .${base(f.path).split('.').pop()} directly;`,
+      `% convert it to PDF or PNG first, then uncomment:`,
+      ...figureBlock({ ...f, path: f.path }).split('\n').map((l) => '% ' + l),
+    ].join('\n'));
+  }
+
+  const v = editor.view;
+  const doc = v.state.doc;
+  let at = v.state.selection.main.head;
+  // Never drop a figure into the preamble: land after \begin{document}.
+  const bodyStart = doc.toString().indexOf('\\begin{document}');
+  if (bodyStart >= 0 && at < bodyStart) at = doc.lineAt(bodyStart).to;
+  const line = doc.lineAt(at);
+  const insert = (line.text.trim() ? '\n\n' : '') + blocks.join('\n\n') + '\n';
+  const caret = usable.length ? insert.indexOf('\\caption{') + '\\caption{'.length : insert.length;
+  v.dispatch({ changes: { from: line.to, insert }, selection: { anchor: line.to + Math.max(0, caret) }, scrollIntoView: true });
+  v.focus();
+  if (usable.length) toast(`Inserted ${usable.length} figure${usable.length === 1 ? '' : 's'}${odd.length ? ` · ${odd.length} skipped (convert to PDF/PNG)` : ''}`, odd.length ? 4200 : 2200);
+  else toast('Imported — convert to PDF or PNG before including', 4200);
+  return usable.length > 0;
+}
+
+// Write \usepackage into the root document's preamble without stealing focus.
+async function ensurePackage(name) {
+  if (!S.root || !S.mainFile) return false;
+  if (loadedPackages().has(name)) return false;
+  let text = S.activeTab === S.mainFile ? editor.getDoc() : S.contents.get(S.mainFile);
+  if (typeof text !== 'string') {
+    try { text = await api.read(S.root, S.mainFile); } catch (_) { return false; }
+  }
+  const test = new RegExp('\\\\usepackage(\\[[^\\]]*\\])?\\{[^}]*\\b' + escapeRe(name) + '\\b[^}]*\\}');
+  if (test.test(text)) return false;
+  const at = preambleInsertIndex(text);
+  const line = '\\usepackage{' + name + '}\n';
+  if (S.activeTab === S.mainFile) {
+    editor.view.dispatch({ changes: { from: at, insert: line } });
+    text = editor.getDoc();
+    const t = tabOf(S.mainFile);
+    if (t) { t.text = text; t.dirty = true; }
+    S.contents.set(S.mainFile, text);
+    await saveActive();
+  } else {
+    text = text.slice(0, at) + line + text.slice(at);
+    S.contents.set(S.mainFile, text);
+    const t = tabOf(S.mainFile);
+    if (t) t.text = text;
+    try { await api.write(S.root, S.mainFile, text); } catch (_) { toast('Could not update the preamble'); return false; }
+  }
+  await refreshSymbols();
+  toast('Added \\usepackage{' + name + '}');
+  return true;
+}
+
+// ------------------------------------------------------------- preview --
+async function previewAsset(path) {
+  if (!S.root || !path) return;
+  if (!isImage(path)) { openFile(path); return; }
+  const folder = dirOf(path);
+  S.previewPath = path;
+  $('#asset-preview').classList.remove('hidden');
+  $('#ap-name').textContent = base(path);
+  $('#ap-name').title = path;
+  $('#ap-meta').textContent = folder ? folder + '/' : '';
+  const img = $('#ap-img');
+  const stage = $('#ap-stage');
+  const note = $('#ap-note');
+  img.removeAttribute('src');
+  stage.classList.remove('hidden');
+  note.classList.add('hidden');
+  renderTree();
+  if (!isPreviewable(path)) {
+    stage.classList.add('hidden');
+    note.classList.remove('hidden');
+    note.textContent = /\.pdf$/i.test(path)
+      ? 'PDF asset — reference it with \\includegraphics or Insert → Image.'
+      : 'No inline preview for .' + base(path).split('.').pop().toLowerCase() + ' — insert it as a figure instead.';
+    return;
+  }
+  try {
+    const url = await api.image(S.root, path);
+    if (S.previewPath !== path) return;
+    img.onload = () => {
+      if (S.previewPath !== path) return;
+      $('#ap-meta').textContent = [folder ? folder + '/' : '', img.naturalWidth + ' × ' + img.naturalHeight].filter(Boolean).join('  ');
+    };
+    img.src = url;
+  } catch (e) {
+    stage.classList.add('hidden');
+    note.classList.remove('hidden');
+    note.textContent = 'Cannot preview ' + base(path);
+  }
+}
+
+function closePreview() {
+  if (!S.previewPath) return;
+  S.previewPath = null;
+  $('#asset-preview').classList.add('hidden');
+  $('#ap-img').removeAttribute('src');
+  renderTree();
+}
+
+function insertPreviewed() {
+  const path = S.previewPath;
+  if (!path) return;
+  closePreview();
+  insertFigures([{ path, name: base(path), image: true }]);
+}
+
 // ---------------------------------------------------------------- modal --
 function askText(title, value = '') {
   return new Promise((resolve) => {
@@ -799,7 +1013,8 @@ async function readText(path) {
 }
 
 function openFile(path) {
-  if (!S.root || path === S.activeTab) return Promise.resolve();
+  if (!S.root) return Promise.resolve();
+  if (path === S.activeTab) { closePreview(); return Promise.resolve(); }
   if (pendingOpens.has(path)) return pendingOpens.get(path);
   const p = doOpenFile(path).finally(() => pendingOpens.delete(path));
   pendingOpens.set(path, p);
@@ -808,9 +1023,11 @@ function openFile(path) {
 
 async function doOpenFile(path) {
   const gen = S.gen;
-  if (!textualPath(path)) { toast('Preview not supported for ' + base(path)); return; }
   const cur = tabOf(S.activeTab);
   if (cur) cur.text = editor.getDoc();
+  if (isImage(path)) { await previewAsset(path); return; }
+  if (!textualPath(path)) { toast('Preview not supported for ' + base(path)); return; }
+  closePreview();
   let tab = tabOf(path);
   if (!tab) {
     let text;
@@ -1112,6 +1329,9 @@ function wireUI() {
     ];
     if (S.root) {
       items.push({ sep: true });
+      items.push({ label: 'Add Files…', run: () => addFiles({}) });
+      items.push({ label: 'Add Image…', run: () => addFiles({ dest: 'assets', kind: 'image', insert: true }) });
+      items.push({ sep: true });
       items.push({ label: 'Reveal Project in Finder', run: () => api.reveal(S.root, '') });
       items.push({ label: 'Refresh Files', run: rescan });
       items.push({ label: 'Add LaTeX Package…', run: openPackageDialog });
@@ -1137,6 +1357,16 @@ function wireUI() {
     await rescan();
     openFile(name);
   });
+  $('#btn-add-file').addEventListener('click', () => addFiles({}));
+
+  // asset preview
+  $('#ap-close').addEventListener('click', closePreview);
+  $('#ap-insert').addEventListener('click', insertPreviewed);
+  $('#ap-copy').addEventListener('click', async () => {
+    if (!S.previewPath) return;
+    try { await navigator.clipboard.writeText(S.previewPath); toast('Copied path'); } catch (_) {}
+  });
+  $('#ap-reveal').addEventListener('click', () => { if (S.previewPath) api.reveal(S.root, S.previewPath); });
 
   $$('#side-tabs .seg-btn').forEach((b) => b.addEventListener('click', () => showSideView(b.dataset.view)));
 
@@ -1320,6 +1550,8 @@ function wireUI() {
     if (ch === 'insert-note') openNoteDialog();
     if (ch === 'add-comment') openCommentDialog();
     if (ch === 'add-package') openPackageDialog();
+    if (ch === 'add-files') addFiles({});
+    if (ch === 'add-image') addFiles({ dest: 'assets', kind: 'image', insert: true });
     if (ch === 'settings') showModal('modal-settings');
     if (ch === 'close-project') closeProject();
     if (ch === 'open-project') pickProject();
@@ -1335,6 +1567,7 @@ function wireUI() {
     if (e.key === 'Escape') {
       hideMenu();
       hideModals();
+      if (S.previewPath) closePreview();
       if (!$('#drawer').classList.contains('collapsed')) { /* keep drawer */ }
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j' && e.shiftKey) { e.preventDefault(); forwardSync(); }
@@ -1344,6 +1577,8 @@ function wireUI() {
   const ro = new ResizeObserver(() => debounce('refit', 90, () => { pdf.refit(); updatePdfMeta(); }));
   ro.observe($('#pdf-scroll'));
 
+  wireDrop();
+
   // window-level scroll for zoom shortcuts
   window.addEventListener('wheel', (e) => {
     if (!(e.metaKey || e.ctrlKey) || !S.pdfRel) return;
@@ -1352,6 +1587,46 @@ function wireUI() {
     pdf.setScale(pdf.scale * (e.deltaY > 0 ? 0.92 : 1.08));
     updatePdfMeta();
   }, { passive: false });
+}
+
+// Drop files anywhere: onto a folder row to file them there, onto the editor
+// to import into assets/ and insert figures at the cursor.
+function wireDrop() {
+  let marked = null;
+  const clearMark = () => { if (marked) { marked.classList.remove('drop-target'); marked = null; } };
+  const hasFiles = (e) => {
+    const types = e.dataTransfer && e.dataTransfer.types;
+    return !!types && Array.from(types).includes('Files');
+  };
+  const targetOf = (e) => (e.target instanceof Element ? e.target : null);
+  window.addEventListener('dragover', (e) => {
+    if (!S.root || !hasFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    const el = targetOf(e);
+    const dirRow = el && el.closest('#tree .tree-row[data-dir]');
+    const next = dirRow || (el && el.closest('#editor-host, #asset-preview, #sidebar'));
+    if (next !== marked) {
+      clearMark();
+      marked = next;
+      if (marked) marked.classList.add('drop-target');
+    }
+  }, true);
+  window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) clearMark(); }, true);
+  window.addEventListener('drop', (e) => {
+    if (!S.root || !hasFiles(e)) return;
+    const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+    const paths = files.map((f) => { try { return api.pathForFile(f); } catch (_) { return ''; } }).filter(Boolean);
+    if (!paths.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const el = targetOf(e);
+    const dirRow = el && el.closest('#tree .tree-row[data-dir]');
+    clearMark();
+    if (dirRow) importPaths(paths, { dest: dirRow.dataset.path });
+    else if (paths.every((p) => isImage(p))) importPaths(paths, { dest: 'assets', insert: true });
+    else importPaths(paths, { dest: '' });
+  }, true);
 }
 
 function dragGutter(el, onMove) {
@@ -1425,4 +1700,5 @@ window.__leafDebug = {
   patchSettings, termRun, showModal, hideModals,
   addPackage, insertMarginNote, addCommentAt, loadComments, renderNotes,
   openPackageDialog, openNoteDialog, openCommentDialog, showSideView,
+  addFiles, importPaths, insertFigures, ensurePackage, previewAsset, closePreview, insertPreviewed, relRef,
 };

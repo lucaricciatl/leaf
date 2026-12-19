@@ -51,6 +51,22 @@ have installed (`latexmk` + `synctex`).
 - `\usepackage{…}` is written into the preamble of the root document, above
   `\begin{document}` and before hyperref/cleveref, then the project recompiles.
 
+**Images and files** (File → Add Files…, Insert → Image…, or drag & drop)
+- Add any file to the project: the sidebar's ↑ button, `⇧⌘A`, the folder context
+  menu, or drop files straight onto the window — on a folder row they land in that
+  folder, elsewhere they go to the project root.
+- Images added through Insert → Image… (`⌥⌘I`) go to `assets/` and a full figure
+  environment (`\begin{figure}` with `\centering`, `\includegraphics`,
+  `\caption{}`, `\label{fig:…}`) is inserted at the cursor with the caret left in the
+  caption. `graphicx` is added to the preamble if it is missing — once.
+- Dropping images on the editor does the same; dropping them on the file tree just
+  files them. Name collisions get `-1`, `-2` suffixes instead of overwriting.
+- Clicking an image in the tree shows it inline (dimensions, Copy path, Reveal) with
+  an Insert Figure button; right-click an image for the same actions.
+- `\includegraphics{…}` paths are written relative to the document that receives
+  them, so figures work from section files too. `.svg`/`.eps` are imported and
+  previewed but inserted commented out: pdfLaTeX cannot read them directly.
+
 **Margin notes and comments** (Insert menu, or the Notes sidebar)
 - `⌘⌥M` inserts `\marginpar{\raggedright\footnotesize …}` at the cursor line from a
   small dialog — real LaTeX margin notes that print in the PDF.
@@ -85,6 +101,8 @@ have installed (`latexmk` + `synctex`).
 | `⌘B` | Toggle sidebar |
 | `⌘⇧P` | Toggle PDF pane |
 | `⌘,` | Settings |
+| `⇧⌘A` | Add files to the project |
+| `⌥⌘I` | Add an image and insert it as a figure |
 | `⌘⌥M` | Insert margin note |
 | `⌘⌥C` | Add review comment |
 | `⌘⌥P` | Add LaTeX package |
@@ -97,7 +115,8 @@ have installed (`latexmk` + `synctex`).
 npm install
 npm start                 # build + launch
 npm run dev               # esbuild in watch mode (launch Electron separately)
-npm run e2e               # 50 headless assertions against the real window
+npm run e2e               # 59 headless assertions against the real window
+npm run test:assets       # asset import helpers (no Electron needed)
 npm run dist              # .dmg + .zip into release/
 ```
 

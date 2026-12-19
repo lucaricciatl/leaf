@@ -8,6 +8,7 @@ const { pathToFileURL } = require('node:url');
 const { spawn } = require('node:child_process');
 const tex = require('./texbuild');
 const { scaffold } = require('./scaffold');
+const assets = require('./assets');
 
 // Keep development/test state isolated from the installed app's real state.
 if (!app.isPackaged) {
@@ -47,11 +48,7 @@ const TEXTUAL = new Set(['tex', 'bib', 'cls', 'sty', 'txt', 'md', 'csv', 'json',
 const extOf = (p) => path.extname(p).slice(1).toLowerCase();
 const isTextual = (p) => TEXTUAL.has(extOf(p)) || extOf(p) === '';
 
-function safeJoin(root, rel) {
-  const abs = path.resolve(root, rel);
-  if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error('path escapes project: ' + rel);
-  return abs;
-}
+const safeJoin = assets.safeJoin;
 
 async function scanDir(root, rel, depth = 0) {
   if (depth > 8) return [];
@@ -216,6 +213,9 @@ function buildMenu() {
         { label: 'New Project…', accelerator: 'CmdOrCtrl+Shift+N', click: send('new-project') },
         { label: 'Open Project…', accelerator: 'CmdOrCtrl+O', click: send('open-project') },
         { type: 'separator' },
+        { label: 'Add Files…', accelerator: 'CmdOrCtrl+Shift+A', click: send('add-files') },
+        { label: 'Add Image…', accelerator: 'CmdOrCtrl+Shift+I', click: send('add-image') },
+        { type: 'separator' },
         { label: 'Save', accelerator: 'CmdOrCtrl+S', click: send('save') },
         { label: 'Compile', accelerator: 'CmdOrCtrl+Return', click: send('compile') },
         { type: 'separator' },
@@ -233,6 +233,7 @@ function buildMenu() {
         { label: 'Margin Note…', accelerator: 'CmdOrCtrl+Alt+M', click: send('insert-note') },
         { label: 'Comment…', accelerator: 'CmdOrCtrl+Alt+C', click: send('add-comment') },
         { type: 'separator' },
+        { label: 'Image…', accelerator: 'CmdOrCtrl+Alt+I', click: send('add-image') },
         { label: 'LaTeX Package…', accelerator: 'CmdOrCtrl+Alt+P', click: send('add-package') },
       ],
     },
@@ -355,6 +356,40 @@ ipcMain.handle('fs:delete', async (_e, { root, rel }) => {
   return { files: await scanDir(root, '') };
 });
 
+// --------------------------------------------------------------- assets --
+const IMAGE_FILTERS = ['png', 'jpg', 'jpeg', 'gif', 'svg', 'pdf', 'eps', 'webp', 'tif', 'tiff'];
+
+async function importInto(root, dest, paths) {
+  const { imported, skipped } = await assets.importFiles(root, dest, paths);
+  return { imported, skipped, files: await scanDir(root, '') };
+}
+
+ipcMain.handle('assets:add', async (_e, { root, dest, kind }) => {
+  if (!root) throw new Error('no project open');
+  const imageOnly = kind === 'image';
+  const r = await dialog.showOpenDialog(win, {
+    title: imageOnly ? 'Add images' : 'Add files to project',
+    buttonLabel: 'Add',
+    properties: ['openFile', 'multiSelections'],
+    filters: imageOnly
+      ? [{ name: 'Images', extensions: IMAGE_FILTERS }]
+      : [
+          { name: 'Images', extensions: IMAGE_FILTERS },
+          { name: 'Bibliographies', extensions: ['bib'] },
+          { name: 'Text', extensions: [...TEXTUAL] },
+          { name: 'All Files', extensions: ['*'] },
+        ],
+  });
+  if (r.canceled || !r.filePaths.length) return null;
+  return importInto(root, dest || '', r.filePaths);
+});
+
+ipcMain.handle('assets:import', async (_e, { root, dest, paths }) => {
+  if (!root) throw new Error('no project open');
+  if (!Array.isArray(paths) || !paths.length) return null;
+  return importInto(root, dest || '', paths);
+});
+
 ipcMain.handle('project:compile', async (_e, opts) => {
   tex.killRunning();
   return tex.runCompile(opts);
@@ -377,12 +412,21 @@ ipcMain.handle('shell:open-external', async (_e, { p }) => { await shell.openPat
 const terms = new Map();
 let termSeq = 0;
 
+// The app ships for macOS, where /bin/zsh is the login shell; fall back to
+// whatever exists so the terminal works on other hosts too.
+function shellPath() {
+  const fromEnv = process.env.SHELL;
+  if (fromEnv && fss.existsSync(fromEnv)) return fromEnv;
+  for (const p of ['/bin/zsh', '/bin/bash', '/bin/sh']) if (fss.existsSync(p)) return p;
+  return '/bin/sh';
+}
+
 ipcMain.handle('term:run', (event, { root, cmd }) => {
   if (!cmd || !cmd.trim()) return null;
   const id = 't' + (++termSeq);
   let child;
   try {
-    child = spawn('/bin/zsh', ['-lc', cmd], {
+    child = spawn(shellPath(), ['-lc', cmd], {
       cwd: root,
       env: { ...process.env, PATH: tex.texPath(), TERM: 'dumb', NO_COLOR: '1', LANG: process.env.LANG || 'en_US.UTF-8' },
       detached: true,

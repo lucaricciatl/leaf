@@ -201,7 +201,7 @@ button { font-family: inherit; font-size: inherit; color: inherit; background: n
 .tab:hover .tab-x, .tab.active .tab-x { opacity: .7; }
 .tab-x:hover { background: var(--panel-3); opacity: 1; }
 .tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-2); flex: none; }
-#editor-col { flex: 1; min-width: 220px; display: flex; flex-direction: column; background: var(--bg); min-height: 0; }
+#editor-col { flex: 1; min-width: 220px; display: flex; flex-direction: column; background: var(--bg); min-height: 0; position: relative; }
 #editor-host { flex: 1; min-height: 0; overflow: hidden; position: relative; }
 
 .gutter { width: 7px; margin: 0 -4px; flex: none; cursor: col-resize; position: relative; z-index: 12; }
@@ -509,3 +509,48 @@ kbd {
   color: var(--text); font-size: 13px; font-family: inherit; line-height: 1.5; resize: vertical; outline: none; user-select: text;
 }
 .ta:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+/* --------------------------------------------------------------- assets ---- */
+.foot-actions { display: flex; align-items: center; gap: 2px; }
+.tree-row.drop-target {
+  background: var(--accent-soft); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent);
+}
+#editor-host.drop-target::after {
+  content: "Drop images or files to add them to the project";
+  position: absolute; inset: 10px; display: flex; align-items: center; justify-content: center;
+  border: 1.5px dashed var(--accent); border-radius: 10px; background: var(--accent-soft);
+  color: var(--text-dim); font-size: 12px; pointer-events: none; z-index: 9;
+}
+
+.asset-preview {
+  position: absolute; inset: 35px 0 0 0; z-index: 8; display: flex; flex-direction: column;
+  background: var(--bg);
+}
+.ap-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 12px; border-bottom: 1px solid var(--line-soft); flex: none;
+}
+.ap-info { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.ap-dot {
+  width: 7px; height: 7px; border-radius: 2px; flex: none;
+  background: linear-gradient(135deg, var(--accent-2), var(--accent));
+}
+.ap-name { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ap-meta { color: var(--muted); flex: none; white-space: nowrap; }
+.ap-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.ap-stage {
+  flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+  overflow: auto; padding: 22px;
+  background:
+    linear-gradient(45deg, rgba(255,255,255,.022) 25%, transparent 25%, transparent 75%, rgba(255,255,255,.022) 75%) 0 0 / 18px 18px,
+    linear-gradient(45deg, rgba(255,255,255,.022) 25%, transparent 25%, transparent 75%, rgba(255,255,255,.022) 75%) 9px 9px / 18px 18px;
+}
+[data-theme="light"] .ap-stage {
+  background:
+    linear-gradient(45deg, rgba(20,25,40,.035) 25%, transparent 25%, transparent 75%, rgba(20,25,40,.035) 75%) 0 0 / 18px 18px,
+    linear-gradient(45deg, rgba(20,25,40,.035) 25%, transparent 25%, transparent 75%, rgba(20,25,40,.035) 75%) 9px 9px / 18px 18px;
+}
+.ap-stage img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; background: #fff; box-shadow: 0 6px 26px rgba(0,0,0,.45); }
+[data-theme="light"] .ap-stage img { box-shadow: 0 6px 22px rgba(20,25,40,.18); }
+.ap-note { flex: 1; display: flex; align-items: center; justify-content: center; padding: 26px; color: var(--muted); font-size: 12.5px; text-align: center; line-height: 1.55; }
+

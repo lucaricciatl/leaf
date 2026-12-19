@@ -1,0 +1,57 @@
+'use strict';
+/* Plain-node checks for electron/assets.js (no Electron, no display needed). */
+const assert = require('node:assert');
+const path = require('node:path');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const assets = require('../electron/assets');
+
+let pass = 0;
+const check = (name, cond, extra) => {
+  if (!cond) { console.error('FAIL', name, extra === undefined ? '' : JSON.stringify(extra)); process.exitCode = 1; }
+  else { pass++; console.log('PASS', name); }
+};
+
+(async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'leaf-assets-'));
+  const project = path.join(tmp, 'paper');
+  const drop = path.join(tmp, 'drop');
+  await fs.mkdir(project, { recursive: true });
+  await fs.mkdir(drop, { recursive: true });
+  const src = path.join(drop, 'chart.png');
+  await fs.writeFile(src, Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]));
+  const bib = path.join(drop, 'refs.bib');
+  await fs.writeFile(bib, '@article{a,title={T}}\n');
+  const inside = path.join(project, 'existing.png');
+  await fs.writeFile(inside, Buffer.from([1, 2, 3]));
+
+  // --- import into a new folder, dedupe on repeat
+  const a = await assets.importFiles(project, 'assets', [src, bib, path.join(tmp, 'missing.png')]);
+  check('imports the files it was given', a.imported.length === 2, a);
+  check('skips missing paths', a.skipped.length === 1, a.skipped);
+  check('reports project-relative paths', a.imported[0].path === 'assets/chart.png', a.imported[0]);
+  check('marks images', a.imported[0].image === true && a.imported[1].image === false, a.imported);
+  const wrote = await fs.readFile(path.join(project, 'assets', 'chart.png'));
+  check('copies bytes intact', wrote.length === 8 && wrote[0] === 0x89);
+
+  const b = await assets.importFiles(project, 'assets', [src]);
+  check('never overwrites — second copy gets a suffix', b.imported[0].path === 'assets/chart-1.png', b.imported[0].path);
+
+  // --- a file already inside the project is referenced, not duplicated
+  const c = await assets.importFiles(project, '', [inside]);
+  check('existing project file is not duplicated', c.imported[0].existing === true && c.imported[0].path === 'existing.png', c.imported[0]);
+
+  // --- path traversal is refused
+  let escaped = false;
+  try { await assets.importFiles(project, '../outside', [src]); } catch (_) { escaped = true; }
+  check('refuses to write outside the project', escaped === true);
+
+  // --- LaTeX references
+  check('texRef for a root document', assets.texRef('main.tex', 'assets/chart.png') === 'assets/chart.png', assets.texRef('main.tex', 'assets/chart.png'));
+  check('texRef for a nested document', assets.texRef('sections/intro.tex', 'assets/chart.png') === '../assets/chart.png', assets.texRef('sections/intro.tex', 'assets/chart.png'));
+  check('texRef inside the same folder', assets.texRef('sections/intro.tex', 'sections/fig.png') === 'fig.png', assets.texRef('sections/intro.tex', 'sections/fig.png'));
+  check('figure labels are slugs', assets.figureLabel('My Chart 2.PNG') === 'fig:my-chart-2', assets.figureLabel('My Chart 2.PNG'));
+
+  await fs.rm(tmp, { recursive: true, force: true });
+  console.log(`\n${pass} asset checks passed`);
+})().catch((e) => { console.error(e); process.exit(1); });

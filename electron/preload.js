@@ -1,5 +1,5 @@
 'use strict';
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('leaf', {
   cliPath: process.env.LEAF_OPEN_PATH || null,
@@ -16,6 +16,9 @@ contextBridge.exposeInMainWorld('leaf', {
   read: (root, rel) => ipcRenderer.invoke('fs:read', { root, rel }),
   write: (root, rel, content) => ipcRenderer.invoke('fs:write', { root, rel, content }),
   create: (root, rel, kind) => ipcRenderer.invoke('fs:create', { root, rel, kind }),
+  addFiles: (root, dest, kind) => ipcRenderer.invoke('assets:add', { root, dest, kind }),
+  importFiles: (root, dest, paths) => ipcRenderer.invoke('assets:import', { root, dest, paths }),
+  pathForFile: (file) => webUtils.getPathForFile(file),
   rename: (root, from, to) => ipcRenderer.invoke('fs:rename', { root, from, to }),
   remove: (root, rel) => ipcRenderer.invoke('fs:delete', { root, rel }),
   compile: (opts) => ipcRenderer.invoke('project:compile', opts),
