@@ -1589,43 +1589,86 @@ function wireUI() {
   }, { passive: false });
 }
 
-// Drop files anywhere: onto a folder row to file them there, onto the editor
-// to import into assets/ and insert figures at the cursor.
+// Drag & drop: files land next to the folder you drop them on; images dropped
+// on the document are imported into assets/ and inserted as figures.
+async function dropFiles(paths, el) {
+  if (!paths.length) return [];
+  if (!S.root) { toast('Open a project first, then drop files on the window'); return []; }
+  const dirRow = el && el.closest('#tree .tree-row[data-dir]');
+  if (dirRow) return importPaths(paths, { dest: dirRow.dataset.path });
+  const images = paths.filter((p) => isImage(p));
+  const others = paths.filter((p) => !isImage(p));
+  let out = [];
+  if (others.length) out = out.concat((await importPaths(others, { dest: '' })) || []);
+  if (images.length) {
+    // Dropping on the sidebar files images away; dropping on the document inserts them.
+    const insert = !(el && el.closest('#sidebar'));
+    const res = insert
+      ? await importPaths(images, { dest: 'assets', insert: true })
+      : await importPaths(images, { dest: '' });
+    out = out.concat(res || []);
+  }
+  return out;
+}
+
 function wireDrop() {
   let marked = null;
-  const clearMark = () => { if (marked) { marked.classList.remove('drop-target'); marked = null; } };
+  const hintEl = () => document.getElementById('workspace');
+  const setHint = (text) => { const el = hintEl(); if (el) el.dataset.dropHint = text; };
+  const clearMark = () => {
+    if (marked) { marked.classList.remove('drop-target'); marked = null; }
+    document.body.classList.remove('dragging-files');
+    const el = hintEl();
+    if (el) delete el.dataset.dropHint;
+  };
   const hasFiles = (e) => {
     const types = e.dataTransfer && e.dataTransfer.types;
     return !!types && Array.from(types).includes('Files');
   };
   const targetOf = (e) => (e.target instanceof Element ? e.target : null);
+
+  window.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    setHint(S.root ? 'Drop to add files to this project' : 'Open a project first, then drop files here');
+    document.body.classList.add('dragging-files');
+  }, true);
+
   window.addEventListener('dragover', (e) => {
-    if (!S.root || !hasFiles(e)) return;
+    if (!hasFiles(e)) return;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    document.body.classList.add('dragging-files');
     const el = targetOf(e);
     const dirRow = el && el.closest('#tree .tree-row[data-dir]');
-    const next = dirRow || (el && el.closest('#editor-host, #asset-preview, #sidebar'));
-    if (next !== marked) {
-      clearMark();
-      marked = next;
+    if (dirRow !== marked) {
+      if (marked) marked.classList.remove('drop-target');
+      marked = dirRow;
       if (marked) marked.classList.add('drop-target');
     }
+    setHint(!S.root
+      ? 'Open a project first, then drop files here'
+      : dirRow ? 'Drop into ' + dirRow.dataset.path + '/'
+      : 'Drop to add files to this project');
   }, true);
+
   window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) clearMark(); }, true);
+  window.addEventListener('dragend', clearMark, true);
+
   window.addEventListener('drop', (e) => {
-    if (!S.root || !hasFiles(e)) return;
-    const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
-    const paths = files.map((f) => { try { return api.pathForFile(f); } catch (_) { return ''; } }).filter(Boolean);
-    if (!paths.length) return;
+    if (!hasFiles(e)) return;
     e.preventDefault();
     e.stopPropagation();
-    const el = targetOf(e);
-    const dirRow = el && el.closest('#tree .tree-row[data-dir]');
     clearMark();
-    if (dirRow) importPaths(paths, { dest: dirRow.dataset.path });
-    else if (paths.every((p) => isImage(p))) importPaths(paths, { dest: 'assets', insert: true });
-    else importPaths(paths, { dest: '' });
+    const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+    const paths = [];
+    for (const f of files) {
+      let p = '';
+      try { p = api.pathForFile(f) || ''; } catch (_) { p = ''; }
+      if (p) paths.push(p);
+    }
+    if (!paths.length) { toast('Could not read the dropped files'); return; }
+    dropFiles(paths, targetOf(e)).catch((err) => toast('Could not add files: ' + err.message));
   }, true);
 }
 

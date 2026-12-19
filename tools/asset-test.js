@@ -41,6 +41,27 @@ const check = (name, cond, extra) => {
   const c = await assets.importFiles(project, '', [inside]);
   check('existing project file is not duplicated', c.imported[0].existing === true && c.imported[0].path === 'existing.png', c.imported[0]);
 
+  // --- dropped folders keep their structure and skip junk
+  const folder = path.join(drop, 'figures');
+  await fs.mkdir(path.join(folder, 'sub'), { recursive: true });
+  await fs.mkdir(path.join(folder, '.git'), { recursive: true });
+  await fs.writeFile(path.join(folder, 'one.png'), Buffer.from([9, 9]));
+  await fs.writeFile(path.join(folder, 'sub', 'two.png'), Buffer.from([8]));
+  await fs.writeFile(path.join(folder, '.git', 'HEAD'), 'ref: x\n');
+  const f1 = await assets.importFiles(project, 'assets', [folder]);
+  check('folder import keeps its structure',
+    f1.imported.map((f) => f.path).sort().join(',') === 'assets/figures/one.png,assets/figures/sub/two.png',
+    f1.imported.map((f) => f.path));
+  check('folder import skips dot-directories', !f1.imported.some((f) => f.path.includes('.git')), f1.imported);
+  const f2 = await assets.importFiles(project, 'assets', [folder]);
+  check('dropping the same folder twice does not overwrite', f2.imported.some((f) => f.path.startsWith('assets/figures-1/')), f2.imported.map((f) => f.path));
+
+  // --- empty folders are reported, not silently ignored
+  const empty = path.join(drop, 'empty');
+  await fs.mkdir(empty);
+  const f3 = await assets.importFiles(project, 'assets', [empty]);
+  check('empty folders are reported as skipped', f3.imported.length === 0 && f3.skipped.length === 1, f3.skipped);
+
   // --- path traversal is refused
   let escaped = false;
   try { await assets.importFiles(project, '../outside', [src]); } catch (_) { escaped = true; }

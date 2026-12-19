@@ -209,6 +209,54 @@ async function run(win, { project }) {
             active:d.S.activeTab}})()`);
   add('Insert figure from the preview writes into the active document', usePreview.after === usePreview.before + 1 && usePreview.closed === true, usePreview);
 
+  // Real OS-level drag & drop through Chromium's own drag pipeline.
+  const dragPng = path.join(dropDir, 'dropped.png');
+  const asidePng = path.join(dropDir, 'aside.png');
+  const figDir = path.join(dropDir, 'figs');
+  const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  await fs.writeFile(dragPng, pngBytes);
+  await fs.writeFile(asidePng, pngBytes);
+  await fs.mkdir(path.join(figDir, '.git'), { recursive: true });
+  await fs.writeFile(path.join(figDir, 'a.png'), pngBytes);
+  await fs.writeFile(path.join(figDir, 'b.png'), pngBytes);
+  await fs.writeFile(path.join(figDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+
+  const dragAt = async (files, selector) => {
+    const pt = await js(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});
+      if(!el) return null; const r=el.getBoundingClientRect();
+      return {x:Math.round(r.left+r.width/2), y:Math.round(r.top+r.height/2)}})()`);
+    if (!pt) throw new Error('no drop target: ' + selector);
+    const data = { items: [], files, dragOperationsMask: 1 };
+    const dbg = win.webContents.debugger;
+    try { dbg.attach('1.3'); } catch (_) { /* already attached */ }
+    for (const type of ['dragEnter', 'dragOver', 'drop']) {
+      await dbg.sendCommand('Input.dispatchDragEvent', { type, x: pt.x, y: pt.y, data });
+      await sleep(80);
+    }
+  };
+
+  await dragAt([dragPng], '#editor-host');
+  const droppedImage = await waitFor(`window.__leafDebug.S.fileList.some(f=>f.path==='assets/dropped.png')`, 12000);
+  const insertedFigure = await waitFor(`window.__leafDebug.editor.getDoc().includes('assets/dropped.png')`, 12000);
+  await js(`window.__leafDebug.compile({})`);
+  await waitFor(`!window.__leafDebug.S.compiling && window.__leafDebug.S.lastCompile && window.__leafDebug.S.lastCompile.ok`, 60000);
+  const dropDoc = await js(`window.__leafDebug.editor.getDoc()`);
+  add('dragging an image onto the editor imports it and inserts a figure',
+    droppedImage === true && insertedFigure === true && dropDoc.includes('assets/dropped.png'), { droppedImage, insertedFigure });
+
+  await dragAt([figDir], '#tree .tree-row[data-path="assets"]');
+  const droppedFolder = await waitFor(`window.__leafDebug.S.fileList.some(f=>f.path==='assets/figs/a.png')`, 12000);
+  const folderFiles = await js(`window.__leafDebug.S.fileList.map(f=>f.path)`);
+  add('dragging a folder onto a folder row copies its files, skipping dot-dirs',
+    droppedFolder === true && folderFiles.includes('assets/figs/b.png') && !fss.existsSync(path.join(fixture, 'assets', 'figs', '.git')),
+    folderFiles.filter((f) => f.includes('figs')));
+
+  await dragAt([asidePng], '#tree');
+  const droppedAside = await waitFor(`window.__leafDebug.S.fileList.some(f=>f.path==='aside.png')`, 12000);
+  const asideDoc = await js(`window.__leafDebug.editor.getDoc()`);
+  add('dropping an image on the file tree files it without touching the document', droppedAside === true && !asideDoc.includes('aside.png'), { droppedAside });
+  try { win.webContents.debugger.detach(); } catch (_) {}
+
   const bib = await js(`(async()=>{const d=window.__leafDebug;
     await d.openFile(d.S.mainFile);
     const imported=await d.importPaths([${JSON.stringify(dropBib)}],{dest:''});

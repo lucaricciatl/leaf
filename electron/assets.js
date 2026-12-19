@@ -4,8 +4,9 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'tif', 'tiff', 'svg', 'pdf', 'eps']);
-// Formats TeX cannot read directly; useful to warn about but still importable.
-const GRAPHICS_READY = new Set(['png', 'jpg', 'jpeg', 'pdf', 'eps', 'svg']);
+// Formats TeX can read directly; the rest are imported but inserted commented out.
+const GRAPHICS_READY = new Set(['png', 'jpg', 'jpeg', 'pdf']);
+const SKIP_DIRS = new Set(['.git', 'node_modules', '.leaf-build', '.cache', '__pycache__', '.Trash', 'venv', '.venv']);
 
 const extOf = (p) => path.extname(p).slice(1).toLowerCase();
 const isImage = (p) => IMAGE_EXT.has(extOf(p));
@@ -32,35 +33,96 @@ async function uniqueName(dir, name) {
   return candidate;
 }
 
-// Copy `sources` (absolute paths) into root/destRel. Returns one record per file
-// that ended up in the project, with project-relative paths.
+// Copy a dropped folder wholesale, keeping its structure and skipping junk.
+async function copyTree(srcDir, destDir, out, depth = 0) {
+  if (depth > 6) return;
+  let entries;
+  try { entries = await fs.readdir(srcDir, { withFileTypes: true }); } catch { return; }
+  for (const e of entries) {
+    if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
+    const from = path.join(srcDir, e.name);
+    if (e.isDirectory()) {
+      const sub = await uniqueName(destDir, e.name);
+      await fs.mkdir(sub, { recursive: true });
+      await copyTree(from, sub, out, depth + 1);
+    } else if (e.isFile()) {
+      const target = await uniqueName(destDir, e.name);
+      await fs.copyFile(from, target);
+      const st = await fs.stat(target);
+      out.push({ abs: target, bytes: st.size });
+    }
+  }
+}
+
+async function listFiles(dir, depth = 0, acc = []) {
+  if (depth > 6) return acc;
+  let entries;
+  try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return acc; }
+  for (const e of entries) {
+    if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
+    const abs = path.join(dir, e.name);
+    if (e.isDirectory()) await listFiles(abs, depth + 1, acc);
+    else if (e.isFile()) acc.push(abs);
+  }
+  return acc;
+}
+
+function record(root, abs, bytes, existing) {
+  return {
+    path: toPosix(path.relative(root, abs)),
+    name: path.basename(abs),
+    bytes,
+    image: isImage(abs),
+    graphics: GRAPHICS_READY.has(extOf(abs)),
+    ...(existing ? { existing: true } : {}),
+  };
+}
+
+// Copy `sources` (absolute paths, files or folders) into root/destRel.
+// Returns one record per file that ended up in the project.
 async function importFiles(root, destRel, sources) {
   root = path.resolve(root);
   const destAbs = safeJoin(root, destRel);
   await fs.mkdir(destAbs, { recursive: true });
   const imported = [];
   const skipped = [];
+
   for (const source of sources || []) {
     const abs = path.resolve(String(source));
     let st = null;
     try { st = await fs.stat(abs); } catch { st = null; }
-    if (!st || !st.isFile()) { skipped.push({ source: abs, reason: 'not a file' }); continue; }
-    if (abs.startsWith(root + path.sep)) {
+    if (!st) { skipped.push({ source: abs, reason: 'not found' }); continue; }
+
+    const inside = abs.startsWith(root + path.sep);
+
+    if (st.isDirectory()) {
+      if (inside) {
+        // A folder that already lives in the project: reference its files.
+        for (const f of await listFiles(abs)) {
+          const size = (await fs.stat(f)).size;
+          imported.push(record(root, f, size, true));
+        }
+        continue;
+      }
+      const dirTarget = await uniqueName(destAbs, path.basename(abs));
+      await fs.mkdir(dirTarget, { recursive: true });
+      const copied = [];
+      await copyTree(abs, dirTarget, copied);
+      if (!copied.length) skipped.push({ source: abs, reason: 'empty folder' });
+      for (const f of copied) imported.push(record(root, f.abs, f.bytes));
+      continue;
+    }
+
+    if (!st.isFile()) { skipped.push({ source: abs, reason: 'not a file' }); continue; }
+
+    if (inside) {
       // Already part of the project: point at it instead of duplicating.
-      const rel = toPosix(path.relative(root, abs));
-      imported.push({ path: rel, name: path.basename(abs), bytes: st.size, image: isImage(abs), existing: true });
+      imported.push(record(root, abs, st.size, true));
       continue;
     }
     const target = await uniqueName(destAbs, path.basename(abs));
     await fs.copyFile(abs, target);
-    const rel = toPosix(path.relative(root, target));
-    imported.push({
-      path: rel,
-      name: path.basename(target),
-      bytes: st.size,
-      image: isImage(target),
-      graphics: GRAPHICS_READY.has(extOf(target)),
-    });
+    imported.push(record(root, target, st.size));
   }
   return { imported, skipped };
 }

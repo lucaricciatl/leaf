@@ -52,16 +52,17 @@ have installed (`latexmk` + `synctex`).
   `\begin{document}` and before hyperref/cleveref, then the project recompiles.
 
 **Images and files** (File → Add Files…, Insert → Image…, or drag & drop)
-- Add any file to the project: the sidebar's ↑ button, `⇧⌘A`, the folder context
-  menu, or drop files straight onto the window — on a folder row they land in that
-  folder, elsewhere they go to the project root.
+- Add any file or folder: the sidebar's ↑ button, `⇧⌘A`, the folder context menu, or
+  drop it on the window. Dropped folders keep their structure (dot-dirs like `.git`
+  are skipped); name collisions get `-1`, `-2` suffixes instead of overwriting.
+- Where a drop lands decides what happens: on a folder row it goes into that folder,
+  on the document images go to `assets/` and are inserted as figures, anywhere else
+  (sidebar, PDF pane) they are just filed in the project root.
 - Images added through Insert → Image… (`⌥⌘I`) go to `assets/` and a full figure
   environment (`\begin{figure}` with `\centering`, `\includegraphics`,
   `\caption{}`, `\label{fig:…}`) is inserted at the cursor with the caret left in the
   caption. `graphicx` is added to the preamble if it is missing — once.
-- Dropping images on the editor does the same; dropping them on the file tree just
-  files them. Name collisions get `-1`, `-2` suffixes instead of overwriting.
-- Clicking an image in the tree shows it inline (dimensions, Copy path, Reveal) with
+- Clicking an image in the tree shows it inline (dimensions, copy path, reveal) with
   an Insert Figure button; right-click an image for the same actions.
 - `\includegraphics{…}` paths are written relative to the document that receives
   them, so figures work from section files too. `.svg`/`.eps` are imported and
@@ -115,7 +116,7 @@ have installed (`latexmk` + `synctex`).
 npm install
 npm start                 # build + launch
 npm run dev               # esbuild in watch mode (launch Electron separately)
-npm run e2e               # 59 headless assertions against the real window
+npm run e2e               # 62 headless assertions against the real window
 npm run test:assets       # asset import helpers (no Electron needed)
 npm run dist              # .dmg + .zip into release/
 ```
