@@ -27,6 +27,8 @@ const S = {
   timers: {},
   swapping: false,
   gen: 0,
+  version: '',
+  booted: false,
 };
 const pendingOpens = new Map();
 let pdfLoadPromise = null;
@@ -278,6 +280,14 @@ function debounce(key, ms, fn) {
   const st = await api.state.get();
   S.settings = { ...S.settings, ...(st.settings || {}) };
   S.recents = st.recents || [];
+  try {
+    S.version = api.version ? String((await api.version()) || '') : '';
+  } catch (_) { S.version = ''; }
+  if (S.version) {
+    const v = $('#app-version');
+    v.textContent = 'v' + S.version;
+    v.title = 'Leaf v' + S.version;
+  }
   applySettings();
   renderRecents();
   wireUI();
@@ -287,6 +297,7 @@ function debounce(key, ms, fn) {
     try { await openProject(await api.openProject(first)); } catch (e) { if (cli) toast('Cannot open ' + first); }
   }
   if (!S.root) showEmpty(true);
+  S.booted = true;
   try { await editor.view.requestMeasure(); } catch (_) {}
 })();
 

@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('leaf', {
   cliPath: process.env.LEAF_OPEN_PATH || null,
+  version: () => ipcRenderer.invoke('app:version'),
   state: {
     get: () => ipcRenderer.invoke('state:get'),
     patch: (patch) => ipcRenderer.invoke('state:patch', patch),

@@ -277,6 +277,8 @@ app.on('before-quit', () => {
 });
 
 // -------------------------------------------------------------------- IPC --
+ipcMain.handle('app:version', () => app.getVersion());
+
 ipcMain.handle('state:get', () => ({ ...state, recents: state.recents.filter((p) => fss.existsSync(p)) }));
 
 ipcMain.handle('state:patch', (_e, patch) => {

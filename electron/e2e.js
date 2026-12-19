@@ -43,6 +43,12 @@ async function run(win, { project }) {
     return finish(results);
   }
 
+  // The app restores its most recent project while booting; opening the fixture
+  // before that settles lets the two opens race (last one wins, S.gen drops the
+  // other). Wait for the startup open to finish, then take over.
+  const startupDone = await waitFor('window.__leafDebug.S.booted === true', 30000);
+  add('startup project restore settles before tests take over', startupDone);
+
   // Hermetic fixture: every edit happens in a throwaway copy, never in the user's project.
   const fixture = await fs.mkdtemp(path.join(os.tmpdir(), 'leaf-fixture-'));
   await scaffold(fixture, 'article', 'E2E Paper');
@@ -50,6 +56,11 @@ async function run(win, { project }) {
     const p=await d.api.openProject(${JSON.stringify(fixture)});
     await d.openProject(p); return d.S.root})()`);
   add('project opens from disk', opened === fixture, { root: opened });
+  if (opened !== fixture) {
+    // Everything below is relative to the fixture; stop instead of cascading.
+    await shot('01-open-failed');
+    return finish(results);
+  }
   const compiled = await waitFor('window.__leafDebug.S.pdfPages >= 1 && !window.__leafDebug.S.compiling', 60000);
   add('first compile of a new project produces a PDF', compiled);
   await sleep(600);
@@ -57,6 +68,10 @@ async function run(win, { project }) {
 
   const s1 = await state();
   add('PDF is loaded into the preview', s1.pages >= 1, { pages: s1.pages });
+  const pkgVersion = require('../package.json').version;
+  const version = await js(`(()=>{const el=document.getElementById('app-version');
+    return {text: el && el.textContent, title: el && el.title}})()`);
+  add('top bar shows the app version', version.text === 'v' + pkgVersion, { expected: 'v' + pkgVersion, ...version });
   add('outline has all sections', s1.outline >= 4, { outline: s1.outline });
   add('labels indexed for completion', s1.labels >= 2, { labels: s1.labels });
   add('word count computed', s1.words > 50, { words: s1.words });
