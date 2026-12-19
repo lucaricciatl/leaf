@@ -28,6 +28,7 @@ const S = {
   swapping: false,
   gen: 0,
   version: '',
+  build: '',
   booted: false,
 };
 const pendingOpens = new Map();
@@ -283,10 +284,13 @@ function debounce(key, ms, fn) {
   try {
     S.version = api.version ? String((await api.version()) || '') : '';
   } catch (_) { S.version = ''; }
+  try {
+    S.build = api.build ? String((await api.build()) || '') : '';
+  } catch (_) { S.build = ''; }
   if (S.version) {
     const v = $('#app-version');
     v.textContent = 'v' + S.version;
-    v.title = 'Leaf v' + S.version;
+    v.title = 'Leaf v' + S.version + (S.build ? ' · build ' + S.build : '');
   }
   applySettings();
   renderRecents();
