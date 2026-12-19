@@ -359,7 +359,7 @@ ipcMain.handle('fs:delete', async (_e, { root, rel }) => {
 });
 
 // --------------------------------------------------------------- assets --
-const IMAGE_FILTERS = ['png', 'jpg', 'jpeg', 'gif', 'svg', 'pdf', 'eps', 'webp', 'tif', 'tiff'];
+const IMAGE_FILTERS = ['png', 'jpg', 'jpeg', 'gif', 'svg', 'pdf', 'eps', 'webp', 'tif', 'tiff', 'heic', 'heif', 'avif'];
 
 async function importInto(root, dest, paths) {
   const { imported, skipped } = await assets.importFiles(root, dest, paths);
@@ -390,6 +390,24 @@ ipcMain.handle('assets:import', async (_e, { root, dest, paths }) => {
   if (!root) throw new Error('no project open');
   if (!Array.isArray(paths) || !paths.length) return null;
   return importInto(root, dest || '', paths);
+});
+
+// Drag & drop from another app (browser, mail, photo library) carries bytes but
+// no path: the renderer encodes the file and it lands here.
+ipcMain.handle('assets:upload', async (_e, { root, dest, files }) => {
+  if (!root) throw new Error('no project open');
+  const list = Array.isArray(files) ? files : [];
+  if (!list.length) return null;
+  const uploads = [];
+  for (const f of list) {
+    const name = String((f && f.name) || '');
+    const data = Buffer.from(String((f && f.data) || ''), 'base64');
+    if (!name || !data.length) continue;
+    uploads.push({ name, data });
+  }
+  if (!uploads.length) throw new Error('nothing to import — the dropped file could not be read');
+  const { imported, skipped } = await assets.saveUploads(root, dest || '', uploads);
+  return { imported, skipped, files: await scanDir(root, '') };
 });
 
 ipcMain.handle('project:compile', async (_e, opts) => {

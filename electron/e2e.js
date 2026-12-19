@@ -196,6 +196,24 @@ async function run(win, { project }) {
   add('document with an imported figure compiles clean', assets.problems.length === 0 && assets.pages >= 1, { problems: assets.problems, pages: assets.pages });
   add('figure insertion keeps the current tab active', assets.active === 'e2e-paper.tex', { active: assets.active });
 
+  // A file dragged out of another app has no path: it can only be sent as bytes.
+  // The desktop bridge must accept those bytes, and a phone photo (HEIC) must
+  // count as an image rather than fail with "only images can be inserted".
+  const bytesUpload = await js(`(async()=>{const d=window.__leafDebug;
+    const bin='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const api='uploadFiles';
+    if(typeof d.api[api]!=='function') return {missing:true};
+    const r=await d.api.uploadFiles(d.S.root,'assets',[{name:'phone.heic',data:bin}]);
+    const rec=(r.imported||[])[0]||{};
+    const before=d.editor.getDoc();
+    const inserted=await d.insertFigures([rec]);
+    const doc=d.editor.getDoc();
+    return {imported:(r.imported||[]).map(x=>x.path), image:!!rec.image, graphics:!!rec.graphics,
+            inserted, commented:doc.includes('% assets/phone.heic'), grew:doc.length>before.length,
+            listed:(r.files||[]).some(e=>e.type==='dir'&&e.name==='assets'&&(e.children||[]).some(c=>c.name==='phone.heic'))}})()`);
+  add('desktop bridge accepts files that arrive as bytes', bytesUpload.missing !== true && (bytesUpload.imported || []).length === 1 && bytesUpload.listed === true, bytesUpload.imported || bytesUpload);
+  add('a HEIC photo is treated as an image and inserted commented out', bytesUpload.image === true && bytesUpload.graphics === false && bytesUpload.inserted === false && bytesUpload.commented === true, bytesUpload);
+
   const preview = await js(`(async()=>{const d=window.__leafDebug;
     const row=[...document.querySelectorAll('#tree .tree-row')].find(r=>r.dataset.path==='assets/plot.png');
     if(!row) return {missing:true};

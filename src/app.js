@@ -253,7 +253,10 @@ const stem = (p) => base(p).replace(/\.[^.]+$/, '');
 const isTex = (p) => /\.tex$/i.test(p || '');
 const isBib = (p) => /\.bib$/i.test(p || '');
 const textualPath = (p) => /\.(tex|bib|cls|sty|md|txt|csv|json|ya?ml|toml|cfg|dat|ltx|bst)$/i.test(p || '');
-const IMAGE_RE = /\.(png|jpe?g|gif|bmp|webp|tiff?|svg|eps|pdf)$/i;
+// HEIC/HEIF/AVIF are what phones and modern cameras produce: they are images to
+// the user even though pdfLaTeX cannot read them, so they import and get a
+// commented-out figure block instead of an "only images" error.
+const IMAGE_RE = /\.(png|jpe?g|gif|bmp|webp|jfif|tiff?|svg|eps|pdf|heic|heif|avif)$/i;
 const PREVIEWABLE_RE = /\.(png|jpe?g|gif|bmp|webp|tiff?|svg)$/i;
 const isImage = (p) => IMAGE_RE.test(p || '');
 const isPreviewable = (p) => PREVIEWABLE_RE.test(p || '');
@@ -1621,16 +1624,76 @@ function wireUI() {
 // the same payload can be uploaded through the web host instead.
 async function pushAssets(dest, items) {
   if (!items.length) return { imported: [], files: null };
-  const desktop = typeof items[0] === 'string';
-  if (desktop) return api.importFiles(S.root, dest, items);
-  if (!api.uploadFiles) throw new Error('this build cannot upload files');
-  const bytes = items.reduce((a, f) => a + (typeof f === 'object' && f.size ? f.size : 0), 0);
-  if (bytes > 4 * 1024 * 1024) {
-    // Encoding and posting tens of megabytes takes a moment: say so instead of
-    // looking frozen.
-    toast(`Uploading ${items.length} file${items.length === 1 ? '' : 's'} (${Math.round(bytes / 1048576)} MB)…`, 120000);
+  const isPath = (x) => typeof x === 'string';
+  if (items.every(isPath)) return api.importFiles(S.root, dest, items);
+
+  // A drop can mix real paths (copied by the main process) with files that only
+  // exist as bytes — dragged out of a browser, a mail client or a photo library.
+  const paths = [];
+  const blobs = [];
+  if (api.pathForFile) {
+    for (const f of items) {
+      let p = '';
+      if (!isPath(f)) {
+        try { p = api.pathForFile(f) || ''; } catch (_) { p = ''; }
+      }
+      if (isPath(f) || p) paths.push(isPath(f) ? f : p);
+      else blobs.push(f);
+    }
+  } else {
+    blobs.push(...items);
   }
-  return api.uploadFiles(S.root, dest, items);
+
+  let imported = [];
+  let skipped = [];
+  let files = null;
+  if (paths.length) {
+    const r = (await api.importFiles(S.root, dest, paths)) || {};
+    imported = imported.concat(r.imported || []);
+    skipped = skipped.concat(r.skipped || []);
+    files = r.files || files;
+  }
+  if (blobs.length) {
+    if (!api.uploadFiles) {
+      throw new Error('this build cannot upload files — drag the file in from Finder, or use the ↑ button');
+    }
+    const bytes = blobs.reduce((a, f) => a + (f && f.size ? f.size : 0), 0);
+    if (bytes > 4 * 1024 * 1024) {
+      // Encoding and posting tens of megabytes takes a moment: say so instead of
+      // looking frozen.
+      toast(`Uploading ${blobs.length} file${blobs.length === 1 ? '' : 's'} (${Math.round(bytes / 1048576)} MB)…`, 120000);
+    }
+    // The web host takes File objects and encodes them itself; the desktop
+    // bridge wants the bytes already encoded.
+    const payload = api.pathForFile ? await encodeUploads(blobs) : blobs;
+    const r = (await api.uploadFiles(S.root, dest, payload)) || {};
+    imported = imported.concat(r.imported || []);
+    skipped = skipped.concat(r.skipped || []);
+    files = r.files || files;
+  }
+  return { imported, skipped, files };
+}
+
+function encodeOne(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => {
+      const s = String(fr.result || '');
+      resolve(s.slice(s.indexOf(',') + 1));
+    };
+    fr.onerror = () => reject(fr.error || new Error('could not read ' + (file && file.name)));
+    fr.readAsDataURL(file);
+  });
+}
+
+async function encodeUploads(list) {
+  const out = [];
+  for (const f of list) {
+    // Only for the desktop bridge: the browser upload keeps File objects so the
+    // web host can show per-file progress.
+    out.push({ name: f.leafRel || f.webkitRelativePath || f.name, data: await encodeOne(f) });
+  }
+  return out;
 }
 
 // A dropped folder reaches the browser only as a webkitGetAsEntry() tree, so

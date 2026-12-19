@@ -3,7 +3,10 @@
 const path = require('node:path');
 const fs = require('node:fs/promises');
 
-const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'tif', 'tiff', 'svg', 'pdf', 'eps']);
+const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'jfif', 'tif', 'tiff', 'svg', 'pdf', 'eps',
+  // Phone/camera formats: recognised as images so the import UI treats them
+  // like any photo, then inserted as a commented-out block (TeX can't read them).
+  'heic', 'heif', 'avif']);
 // Formats TeX can read directly; the rest are imported but inserted commented out.
 const GRAPHICS_READY = new Set(['png', 'jpg', 'jpeg', 'pdf']);
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.leaf-build', '.cache', '__pycache__', '.Trash', 'venv', '.venv']);

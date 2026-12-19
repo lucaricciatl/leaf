@@ -19,6 +19,18 @@ contextBridge.exposeInMainWorld('leaf', {
   create: (root, rel, kind) => ipcRenderer.invoke('fs:create', { root, rel, kind }),
   addFiles: (root, dest, kind) => ipcRenderer.invoke('assets:add', { root, dest, kind }),
   importFiles: (root, dest, paths) => ipcRenderer.invoke('assets:import', { root, dest, paths }),
+  // Bytes-only import: a file dropped from another app (browser, mail, photo
+  // library) has no filesystem path, so the renderer encodes it and the main
+  // process writes it through the same importer the path-based route uses.
+  // Entries are { name, data } with data in base64.
+  uploadFiles: (root, dest, entries) => ipcRenderer.invoke('assets:upload', {
+    root,
+    dest,
+    files: (Array.isArray(entries) ? entries : []).map((f) => ({
+      name: String((f && f.name) || ''),
+      data: String((f && f.data) || ''),
+    })),
+  }),
   pathForFile: (file) => webUtils.getPathForFile(file),
   rename: (root, from, to) => ipcRenderer.invoke('fs:rename', { root, from, to }),
   remove: (root, rel) => ipcRenderer.invoke('fs:delete', { root, rel }),
