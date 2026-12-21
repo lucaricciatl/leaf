@@ -443,9 +443,7 @@ async function openProject(project) {
   $('#pdf-pages').innerHTML = '';
   showEmpty(false);
   $('#project-name').textContent = S.name;
-  const texCandidates = S.fileList.filter((f) => isTex(f.path));
-  $('#main-chip').classList.toggle('hidden', !S.mainFile || texCandidates.length < 2);
-  $('#main-name').textContent = S.mainFile || '';
+  renderMainChip();
   $('#sync-chip').classList.remove('hidden');
   $('#sb-engine').textContent = S.engine;
   $('#sb-engine').classList.remove('hidden');
@@ -521,8 +519,90 @@ async function rescan() {
   const { files } = await api.rescan(S.root);
   S.files = files;
   S.fileList = flattenFiles(files);
+  // The root document may have been deleted or moved outside the app; fall back
+  // to the first .tex so the chip never names a file that is gone.
+  if (S.mainFile && !S.fileList.some((f) => f.path === S.mainFile)) {
+    S.mainFile = (S.fileList.find((f) => isTex(f.path)) || {}).path || null;
+    if (S.mainFile) await api.setMain(S.root, S.mainFile);
+  }
+  renderTree();
+  renderMainChip();
+  await refreshSymbols();
+}
+
+// -------------------------------------------------------- root document --
+// The root is what gets compiled. It is always pickable from the chip in the
+// top bar, even in a project with a single .tex file, and the choice persists
+// per project (electron/main.js remembers it and re-validates on open).
+function renderMainChip() {
+  const chip = $('#main-chip');
+  const tex = S.root ? S.fileList.filter((f) => isTex(f.path)) : [];
+  if (!tex.length) { chip.classList.add('hidden'); return; }
+  chip.classList.remove('hidden');
+  $('#main-name').textContent = S.mainFile || 'Choose root';
+  chip.title = S.mainFile
+    ? 'Root document: ' + S.mainFile + ' — click to compile a different file'
+    : 'Choose the root document to compile';
+  chip.classList.toggle('no-root', !S.mainFile);
+}
+
+async function setRoot(rel) {
+  if (!S.root || !rel || rel === S.mainFile) return;
+  S.mainFile = rel;
+  await api.setMain(S.root, rel);
+  S.pdfRel = '.leaf-build/' + stem(rel) + '.pdf';
+  renderMainChip();
   renderTree();
   await refreshSymbols();
+  compile({ auto: false });
+}
+
+// Files whose references were rewritten on disk must not keep serving the old
+// text from the tab cache.
+async function reloadRewritten(updated) {
+  let touched = false;
+  for (const u of updated || []) {
+    const tab = tabOf(u.path);
+    S.contents.delete(u.path);
+    if (!tab || tab.dirty) continue;
+    try {
+      const text = await readText(u.path);
+      tab.text = text;
+      if (S.activeTab === u.path) {
+        S.swapping = true;
+        editor.resetDoc(text);
+        S.swapping = false;
+      }
+      touched = true;
+    } catch (_) {}
+  }
+  if (touched) await refreshSymbols();
+}
+
+// Rename (or move) a file, keeping everything that points at it in sync: the
+// root-document setting, the compiled PDF path, the tab, and every % !TEX root /
+// \input{} reference the main process rewrote on disk.
+async function renameFile(from, to) {
+  if (!S.root || !from || !to || from === to) return null;
+  const res = await api.rename(S.root, from, to);
+  const tab = S.tabs.find((t) => t.path === from);
+  if (tab) tab.path = to;
+  if (S.activeTab === from) S.activeTab = to;
+  S.contents.delete(from);
+  const wasRoot = S.mainFile === from;
+  if (wasRoot) {
+    S.mainFile = to;
+    await api.setMain(S.root, to);
+    S.pdfRel = '.leaf-build/' + stem(to) + '.pdf';
+  }
+  S.files = res.files;
+  S.fileList = flattenFiles(res.files);
+  await reloadRewritten(res.updated);
+  renderTree(); renderTabs(); renderMainChip();
+  const fixed = (res.updated || []).reduce((n, u) => n + u.refs + u.magic, 0);
+  if (fixed) toast('Renamed · ' + fixed + ' reference' + (fixed === 1 ? '' : 's') + ' updated');
+  if (wasRoot) compile({ auto: false });
+  return res;
 }
 
 // ------------------------------------------------------------------ tree --
@@ -631,18 +711,11 @@ function showTreeMenu(e, node) {
   items.push({ label: 'Add Files…', run: () => addFiles({ dest: dir }) });
   if (api.addFolder) items.push({ label: 'Add Folder…', run: () => addFiles({ dest: dir, kind: 'folder' }) });
   items.push({ sep: true });
-  if (node.type === 'file' && isTex(node.path) && node.path !== S.mainFile) {
+  if (node.type === 'file' && isTex(node.path)) {
+    const isRoot = node.path === S.mainFile;
     items.push({
-      label: 'Set as Root Document',
-      run: async () => {
-        S.mainFile = node.path;
-        await api.setMain(S.root, S.mainFile);
-        $('#main-name').textContent = S.mainFile;
-        $('#main-chip').classList.remove('hidden');
-        renderTree();
-        await refreshSymbols();
-        compile({ auto: false });
-      },
+      label: isRoot ? 'Root Document (compiled)' : 'Set as Root Document',
+      run: isRoot ? () => {} : () => setRoot(node.path),
     });
   }
   items.push({
@@ -650,18 +723,7 @@ function showTreeMenu(e, node) {
     run: async () => {
       const next = await askText('Rename', node.path);
       if (!next || next === node.path) return;
-      const res = await api.rename(S.root, node.path, next);
-      const t = S.tabs.find((x) => x.path === node.path);
-      if (t) t.path = next;
-      if (S.activeTab === node.path) S.activeTab = next;
-      if (S.mainFile === node.path) {
-        S.mainFile = next;
-        await api.setMain(S.root, next);
-        $('#main-name').textContent = next;
-      }
-      S.files = res.files;
-      S.fileList = flattenFiles(res.files);
-      renderTree(); renderTabs();
+      await renameFile(node.path, next);
     },
   });
   items.push({
@@ -1440,17 +1502,11 @@ function wireUI() {
   });
 
   $('#main-chip').addEventListener('click', (e) => {
+    if (!S.root) return;
     const tex = S.fileList.filter((f) => isTex(f.path));
     showMenu(e.clientX, e.clientY, tex.map((f) => ({
-      label: f.path + (f.path === S.mainFile ? '  ✓' : ''),
-      run: async () => {
-        S.mainFile = f.path;
-        await api.setMain(S.root, S.mainFile);
-        $('#main-name').textContent = S.mainFile;
-        renderTree();
-        await refreshSymbols();
-        compile({ auto: false });
-      },
+      label: (f.path === S.mainFile ? '● ' : '   ') + f.path,
+      run: () => setRoot(f.path),
     })));
   });
 
@@ -1948,4 +2004,5 @@ window.__leafDebug = {
   addPackage, insertMarginNote, addCommentAt, loadComments, renderNotes,
   openPackageDialog, openNoteDialog, openCommentDialog, showSideView,
   addFiles, importPaths, insertFigures, ensurePackage, previewAsset, closePreview, insertPreviewed, relRef,
+  setRoot, renderMainChip, renameFile,
 };

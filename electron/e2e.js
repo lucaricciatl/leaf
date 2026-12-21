@@ -488,6 +488,50 @@ async function run(win, { project }) {
   await sleep(300);
   await shot('04-outline');
 
+  // ------------------------------------------------------- root document --
+  const chipState = await js(`(()=>{const d=window.__leafDebug;const chip=document.getElementById('main-chip');
+    return {hidden:chip.classList.contains('hidden'), label:document.getElementById('main-name').textContent,
+            main:d.S.mainFile, tex:d.S.fileList.filter(f=>/\\.tex$/i.test(f.path)).length}})()`);
+  add('root chip is offered even in a one-file project', chipState.hidden === false && chipState.label === chipState.main, chipState);
+
+  const nestedRoot = await js(`(async()=>{const d=window.__leafDebug;
+    await d.api.write(d.S.root,'alt/paper-alt.tex','\\\\documentclass{article}\\n\\\\begin{document}\\nAlt\\n\\\\end{document}\\n');
+    await d.api.write(d.S.root,'alt/notes.tex','% !TEX root = paper-alt.tex\\n\\\\section{Notes}\\n');
+    await d.rescan();
+    await d.setRoot('alt/paper-alt.tex');
+    let t0=Date.now(); while(d.S.compiling&&Date.now()-t0<40000) await new Promise(r=>setTimeout(r,200));
+    await new Promise(r=>setTimeout(r,500));
+    const chipLabel=document.getElementById('main-name').textContent;
+    const p=await d.api.openProject(d.S.root); await d.openProject(p);
+    t0=Date.now(); while(d.S.compiling&&Date.now()-t0<40000) await new Promise(r=>setTimeout(r,200));
+    await new Promise(r=>setTimeout(r,400));
+    return {chipLabel, afterReopen:d.S.mainFile, pdfRel:d.S.pdfRel,
+            compiled:!!(d.S.lastCompile&&d.S.lastCompile.ok)}})()`);
+  add('a .tex in a subfolder can be the root document', nestedRoot.chipLabel === 'alt/paper-alt.tex', nestedRoot);
+  add('a nested root survives reopening the project', nestedRoot.afterReopen === 'alt/paper-alt.tex' && /paper-alt\.pdf$/.test(nestedRoot.pdfRel || ''), nestedRoot);
+  add('a nested root compiles', nestedRoot.compiled === true, nestedRoot);
+
+  const renamedRoot = await js(`(async()=>{const d=window.__leafDebug;
+    const res=await d.renameFile('alt/paper-alt.tex','alt/paper-final.tex');
+    let t0=Date.now(); while(d.S.compiling&&Date.now()-t0<40000) await new Promise(r=>setTimeout(r,200));
+    await new Promise(r=>setTimeout(r,600));
+    const child=await d.api.read(d.S.root,'alt/notes.tex');
+    return {updated:res.updated, magic:child.split('\\n')[0], main:d.S.mainFile, pdfRel:d.S.pdfRel,
+            chip:document.getElementById('main-name').textContent, compiled:!!(d.S.lastCompile&&d.S.lastCompile.ok)}})()`);
+  add('renaming the root rewrites % !TEX root in child files', renamedRoot.magic === '% !TEX root = paper-final.tex', renamedRoot);
+  add('renaming the root retargets the setting and the PDF name', renamedRoot.main === 'alt/paper-final.tex' && /paper-final\.pdf$/.test(renamedRoot.pdfRel || '') && renamedRoot.chip === 'alt/paper-final.tex', renamedRoot);
+  add('the renamed root still compiles', renamedRoot.compiled === true, renamedRoot);
+
+  const renamedSection = await js(`(async()=>{const d=window.__leafDebug;
+    const rootText=await d.api.read(d.S.root,'alt/paper-final.tex');
+    if(rootText.indexOf('\\\\input{notes}')<0){
+      await d.api.write(d.S.root,'alt/paper-final.tex',rootText.replace('\\\\begin{document}','\\\\begin{document}\\n\\\\input{notes}'));
+    }
+    const res=await d.renameFile('alt/notes.tex','alt/notes-intro.tex');
+    const after=await d.api.read(d.S.root,'alt/paper-final.tex');
+    return {updated:res.updated, newRef:after.indexOf('\\\\input{notes-intro}')>=0, oldRef:after.indexOf('\\\\input{notes}')>=0}})()`);
+  add('renaming a section rewrites \\input references in the root', renamedSection.newRef === true && renamedSection.oldRef === false, renamedSection);
+
   // ------------------------------------------------------------- templates --
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'leaf-tpl-'));
   for (const tpl of ['article', 'report', 'beamer', 'letter', 'blank']) {

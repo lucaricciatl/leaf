@@ -88,8 +88,16 @@ have installed (`latexmk` + `synctex`).
 **Project**
 - Open button (⌘O), recent projects, Close Project; unsaved edits are flushed before
   switching, so nothing is lost when you hop between papers.
-- Per-project root document and engine.
-- Files: create, rename, move to Trash, reveal in Finder; set any `.tex` as root.
+- Root document: the file that gets compiled. The chip in the top bar always lists every
+  `.tex` in the project, subfolders included, even when there is only one — pick the root
+  there or from a file's right-click menu. The choice is remembered per project.
+- Renaming keeps the project consistent. If the renamed file was the root, the root
+  setting, the PDF name and every `% !TEX root = …` in child files follow it, and it
+  recompiles. Renaming a section rewrites the `\input{}`, `\include{}` and `\subfile{}`
+  lines that point at it, from whichever folder the reference is written in. Commented
+  out references are left alone.
+- Per-project engine: `auto`, `pdflatex`, `xelatex` or `lualatex`.
+- Files: create, move to Trash, reveal in Finder.
 - Outline follows `\input`/`\include`, with word count for the whole document.
 
 ## Keyboard

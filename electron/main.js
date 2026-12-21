@@ -9,6 +9,7 @@ const { spawn } = require('node:child_process');
 const tex = require('./texbuild');
 const { scaffold } = require('./scaffold');
 const assets = require('./assets');
+const texrefs = require('./texrefs');
 
 // Keep development/test state isolated from the installed app's real state.
 if (!app.isPackaged) {
@@ -81,6 +82,15 @@ function flatten(nodes, acc = []) {
 }
 
 async function findMainFile(root, hint) {
+  // A remembered root may live in a subfolder ("sections/main.tex"), so honour
+  // the hint whenever that file still exists — the old check only looked at the
+  // project top level and silently dropped such a choice.
+  if (hint && hint.toLowerCase().endsWith('.tex')) {
+    try {
+      const st = await fs.stat(path.join(root, hint));
+      if (st.isFile()) return hint;
+    } catch (_) {}
+  }
   let files;
   try { files = await fs.readdir(root, { withFileTypes: true }); } catch { return null; }
   const texFiles = files.filter((f) => f.isFile() && f.name.endsWith('.tex')).map((f) => f.name);
@@ -350,7 +360,10 @@ ipcMain.handle('fs:rename', async (_e, { root, from, to }) => {
   const b = safeJoin(root, to);
   await fs.mkdir(path.dirname(b), { recursive: true });
   await fs.rename(safeJoin(root, from), b);
-  return { files: await scanDir(root, '') };
+  // Renaming a .tex file must not leave % !TEX root or \input{} pointing at a
+  // name that no longer exists; texrefs rewrites those across the project.
+  const { updated } = await texrefs.updateAfterRename(root, from, to);
+  return { files: await scanDir(root, ''), updated };
 });
 
 ipcMain.handle('fs:delete', async (_e, { root, rel }) => {

@@ -1,7 +1,7 @@
 {
   "name": "leaf",
-  "version": "1.2.2",
-  "description": "Leaf \u2014 a fast local LaTeX workspace: edit, compile, preview, SyncTeX",
+  "version": "1.3.0",
+  "description": "Leaf — a fast local LaTeX workspace: edit, compile, preview, SyncTeX",
   "main": "electron/main.js",
   "scripts": {
     "build": "node build.mjs --clean",

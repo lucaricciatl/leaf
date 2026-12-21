@@ -114,7 +114,11 @@ async function runCompile({ root, mainFile, engine }) {
   let before = 0;
   try { before = fss.statSync(pdfAbs).mtimeMs; } catch (_) {}
 
-  const args = [flag, '-synctex=1', '-interaction=nonstopmode', '-file-line-error', '-f', '-outdir=' + outDir, path.basename(mainFile)];
+  // Pass the root document as a path relative to the project, not just its
+  // basename: a root chosen from a subfolder ("alt/paper.tex") has to be found
+  // by latexmk. -outdir keeps the PDF flat in .leaf-build/, which is what
+  // pdfPathFor() assumes.
+  const args = [flag, '-synctex=1', '-interaction=nonstopmode', '-file-line-error', '-f', '-outdir=' + outDir, mainFile];
   const started = Date.now();
 
   return await new Promise((resolve) => {
