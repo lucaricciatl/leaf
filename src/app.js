@@ -37,7 +37,7 @@ const S = {
   tabs: [], activeTab: null, contents: new Map(),
   pdfRel: null, pdfPages: 0, currentPage: 1,
   previewPath: null,
-  compiling: false, compileToken: 0, lastCompile: null,
+  compiling: false, compileToken: 0, lastCompile: null, mainAlias: null,
   problems: [], log: '',
   outline: [], labels: [], citations: [], words: 0, comments: [],
   settings: {
@@ -1337,6 +1337,7 @@ async function compile({ auto = false, first = false } = {}) {
   }
   if (token !== S.compileToken) return;
   S.lastCompile = res;
+  S.mainAlias = res.alias || null;
   S.problems = res.problems || [];
   S.log = res.log || '';
   $('#sb-engine').classList.remove('hidden');
@@ -1415,7 +1416,10 @@ async function forwardSync() {
   if (!S.root || !S.activeTab || !S.pdfRel) { toast('Compile first to enable SyncTeX'); return; }
   await pdfReady();
   const { line, column } = editor.cursor();
-  const hit = await api.syncForward({ root: S.root, pdfRel: S.pdfRel, fileRel: S.activeTab, line, column });
+  // a root document TeX could not open by name is compiled from a staged copy;
+  // SyncTeX recorded that copy's path, so look it up under the same name
+  const fileRel = S.mainAlias && S.activeTab === S.mainFile ? S.mainAlias : S.activeTab;
+  const hit = await api.syncForward({ root: S.root, pdfRel: S.pdfRel, fileRel, line, column });
   if (!hit) { toast('No SyncTeX record for this line'); return; }
   pdf.scrollToPage(hit.page, hit.x, hit.y, { w: hit.W, h: hit.H });
   $('#sync-chip').classList.add('ok');
@@ -1427,6 +1431,7 @@ async function inverseSync(pt) {
   await pdfReady();
   const loc = await api.syncInverse({ root: S.root, pdfRel: S.pdfRel, page: pt.page, x: pt.x, y: pt.y });
   if (!loc || !loc.file) { toast('No source for this spot'); return; }
+  if (S.mainAlias && loc.file.replace(/^\.\//, '') === S.mainAlias) loc.file = S.mainFile;
   await openFile(loc.file);
   editor.jumpTo(loc.line, (loc.column || 0) + 1);
 }

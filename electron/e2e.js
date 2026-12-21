@@ -532,6 +532,34 @@ async function run(win, { project }) {
     return {updated:res.updated, newRef:after.indexOf('\\\\input{notes-intro}')>=0, oldRef:after.indexOf('\\\\input{notes}')>=0}})()`);
   add('renaming a section rewrites \\input references in the root', renamedSection.newRef === true && renamedSection.oldRef === false, renamedSection);
 
+  // ------------------------------------------- root document with an awkward name --
+  // TeX cannot open a name with a run of spaces (kpathsea folds "a  b.tex" into
+  // "a b.tex", quoted or via \input), so the compiler stages a copy. This is the
+  // case of a real document titled "… coated  microfibers.tex".
+  const oddDir = await fs.mkdtemp(path.join(os.tmpdir(), 'leaf-oddname-'));
+  await fs.writeFile(path.join(oddDir, 'Root  doc.tex'),
+    '\\documentclass{article}\n\\begin{document}\nOdd name, fine content.\n\\end{document}\n');
+  await fs.writeFile(path.join(oddDir, 'notes.txt'), 'x\n');
+  const odd = await js(`(async()=>{const d=window.__leafDebug;
+    const p=await d.api.openProject(${JSON.stringify(oddDir)}); await d.openProject(p);
+    const wait=async()=>{let t0=Date.now();while(d.S.compiling&&Date.now()-t0<40000)await new Promise(r=>setTimeout(r,200));await new Promise(r=>setTimeout(r,400));};
+    await d.compile({auto:false}); await wait();
+    const first={ok:!!(d.S.lastCompile&&d.S.lastCompile.ok), main:d.S.mainFile, alias:d.S.mainAlias,
+                 pdfRel:d.S.pdfRel, problems:(d.S.problems||[]).length,
+                 aliasInTree:d.S.fileList.some(f=>/_leaf_root/.test(f.path))};
+    await d.compile({auto:false}); await wait();
+    return {...first, second:!!(d.S.lastCompile&&d.S.lastCompile.ok)}})()`);
+  add('a root document whose name has repeated spaces compiles', odd.ok === true, odd);
+  add('the staged copy keeps the real PDF name', /Root  doc\.pdf$/.test(odd.pdfRel || ''), odd);
+  add('the staged copy never shows up in the file tree', odd.aliasInTree === false, odd);
+  add('compiling the awkward name twice stays green', odd.second === true, odd);
+
+  // back to the hermetic fixture for the remaining checks
+  await js(`(async()=>{const d=window.__leafDebug;
+    const p=await d.api.openProject(${JSON.stringify(fixture)}); await d.openProject(p);
+    let t0=Date.now();while(d.S.compiling&&Date.now()-t0<40000)await new Promise(r=>setTimeout(r,200));
+    return true})()`);
+
   // ------------------------------------------------------------- templates --
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'leaf-tpl-'));
   for (const tpl of ['article', 'report', 'beamer', 'letter', 'blank']) {

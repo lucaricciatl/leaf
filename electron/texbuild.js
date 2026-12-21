@@ -105,12 +105,51 @@ function pdfPathFor(root, mainFile) {
   return path.join(root, '.leaf-build', path.basename(mainFile).replace(/\.tex$/i, '') + '.pdf');
 }
 
+// ---------------------------------------------------------------------------
+// TeX cannot open a file whose name contains a run of spaces (kpathsea folds
+// "a  b.tex" to "a b.tex") or that starts/ends with a space — a plain
+// `\input{...}` fails too, so this is not something quoting can fix. When the
+// chosen root document is such a file we compile a byte-identical copy under a
+// safe name inside .leaf-build/ and tell latexmk to keep the real stem as the
+// job name, so the PDF still lands at pdfPathFor() and nothing on the project
+// itself is touched.
+const ALIAS_NAME = '_leaf_root.tex';
+
+function texSafeRel(rel) {
+  if (/\s{2,}/.test(rel)) return false;
+  return !rel.split('/').some((part) => /^\s|\s$/.test(part));
+}
+
+async function stageRoot(root, mainFile, outDir) {
+  if (texSafeRel(mainFile)) return { target: mainFile, alias: null };
+  const aliasAbs = path.join(outDir, ALIAS_NAME);
+  await fs.copyFile(path.join(root, mainFile), aliasAbs);
+  const aliasRel = path.relative(root, aliasAbs).split(path.sep).join('/');
+  return { target: aliasRel, alias: aliasRel };
+}
+
+// Files the engine will refuse to open by name, so the error message can name
+// them instead of leaving "I can't find file" on screen.
+async function unsafeNamedFiles(root, depth = 0, rel = '', acc = []) {
+  if (depth > 3) return acc;
+  let entries = [];
+  try { entries = await fs.readdir(path.join(root, rel), { withFileTypes: true }); } catch { return acc; }
+  for (const e of entries) {
+    if (e.name.startsWith('.')) continue;
+    const childRel = rel ? rel + '/' + e.name : e.name;
+    if (e.isDirectory()) await unsafeNamedFiles(root, depth + 1, childRel, acc);
+    else if (/\.(tex|bib|sty|cls)$/i.test(e.name) && !texSafeRel(childRel)) acc.push(childRel);
+  }
+  return acc;
+}
+
 async function runCompile({ root, mainFile, engine }) {
   const outDir = path.join(root, '.leaf-build');
   await fs.mkdir(outDir, { recursive: true });
   const chosen = detectEngine(engine, mainFile, root);
   const flag = chosen === 'xelatex' ? '-xelatex' : chosen === 'lualatex' ? '-lualatex' : '-pdf';
   const pdfAbs = pdfPathFor(root, mainFile);
+  const staged = await stageRoot(root, mainFile, outDir);
   let before = 0;
   try { before = fss.statSync(pdfAbs).mtimeMs; } catch (_) {}
 
@@ -118,7 +157,20 @@ async function runCompile({ root, mainFile, engine }) {
   // basename: a root chosen from a subfolder ("alt/paper.tex") has to be found
   // by latexmk. -outdir keeps the PDF flat in .leaf-build/, which is what
   // pdfPathFor() assumes.
-  const args = [flag, '-synctex=1', '-interaction=nonstopmode', '-file-line-error', '-f', '-outdir=' + outDir, mainFile];
+  const args = [flag, '-synctex=1', '-interaction=nonstopmode', '-file-line-error', '-f', '-outdir=' + outDir];
+  if (staged.alias) {
+    // keep the PDF named after the real document even though the input is the safe copy
+    const job = path.basename(mainFile).replace(/\.tex$/i, '');
+    args.push('-jobname=' + job);
+    // latexmk 4.86 refuses to re-run when its database remembers a failed
+    // invocation ("gave an error in previous invocation"), which is exactly the
+    // state left behind by the earlier attempts on this document; drop the cache
+    // so the staged copy is really built.
+    for (const ext of ['.fdb_latexmk', '.fls']) {
+      try { await fs.unlink(path.join(outDir, job + ext)); } catch (_) {}
+    }
+  }
+  args.push(staged.target);
   const started = Date.now();
 
   return await new Promise((resolve) => {
@@ -135,16 +187,40 @@ async function runCompile({ root, mainFile, engine }) {
       running = null;
       resolve({
         ok: false, log: String(err), engine: chosen, durationMs: Date.now() - started,
+        alias: staged.alias,
         problems: [{ severity: 'error', file: mainFile, line: 0, message: 'latexmk not found: ' + err.message }],
       });
     });
 
-    child.on('close', (code) => {
+    child.on('close', async (code) => {
       clearTimeout(timer);
       running = null;
       let pdfExists = false, mtime = 0;
       try { const st = fss.statSync(pdfAbs); pdfExists = true; mtime = st.mtimeMs; } catch (_) {}
       const problems = logParse(out, root, mainFile);
+      if (staged.alias) {
+        // errors are reported against the staged copy; point them at the real file
+        for (const p of problems) {
+          if (p.file && p.file.replace(/^\.\//, '') === staged.alias) p.file = mainFile;
+        }
+      }
+      if (problems.some((p) => /I can't find file/i.test(p.message || p.raw || ''))) {
+        const unsafe = await unsafeNamedFiles(root);
+        if (unsafe.length) {
+          problems.push({
+            severity: 'error', file: unsafe[0], line: 0,
+            message: `TeX cannot open “${path.basename(unsafe[0])}”: its name has repeated or edge spaces. Rename it to a name TeX can open.`,
+          });
+        }
+      }
+      if (code !== 0 && !problems.length) {
+        // never leave a failed build with an empty problem list
+        const tail = out.split(/\r?\n/).filter((l) => l.trim()).slice(-4).join(' · ');
+        problems.push({
+          severity: 'error', file: mainFile, line: 0,
+          message: `latexmk exited with code ${code}` + (tail ? ': ' + tail.slice(0, 400) : ''),
+        });
+      }
       const errCount = problems.filter((p) => p.severity === 'error').length;
       const fresh = pdfExists && mtime > before;
       resolve({
@@ -153,6 +229,7 @@ async function runCompile({ root, mainFile, engine }) {
         engine: chosen,
         log: out,
         problems,
+        alias: staged.alias,
         pdfRel: pdfExists ? path.relative(root, pdfAbs) : null,
         fresh,
         pdfMtime: mtime,
