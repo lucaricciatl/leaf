@@ -37,7 +37,7 @@ const S = {
   tabs: [], activeTab: null, contents: new Map(),
   pdfRel: null, pdfPages: 0, currentPage: 1,
   previewPath: null,
-  compiling: false, compileToken: 0, lastCompile: null, mainAlias: null,
+  compiling: false, compileToken: 0, lastCompile: null, mainAlias: null, aliasHinted: false,
   problems: [], log: '',
   outline: [], labels: [], citations: [], words: 0, comments: [],
   settings: {
@@ -1350,6 +1350,11 @@ async function compile({ auto = false, first = false } = {}) {
     S.pdfRel = res.pdfRel;
     const ok = await tryLoadPdf();
     if (!ok) await tryLoadPdf();
+  }
+  if (res.alias && !S.aliasHinted && !auto) {
+    // say it once: the compiled file is a copy, the document itself is untouched
+    S.aliasHinted = true;
+    toast('TeX cannot open names with repeated spaces — compiling a copy of the root document');
   }
   S.compiling = false;
   setCompilingUI(false);
