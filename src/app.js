@@ -77,6 +77,75 @@ const pdf = new PdfView({
   },
 });
 
+// ------------------------------------------------------------- screen mode --
+// Below 860px the shell is a phone: one pane at a time and the file tree slides
+// over the editor. The CSS breakpoint does the looks; these helpers do the
+// behaviour, and only ever touch the persisted layout settings in wide mode.
+const compactQuery = window.matchMedia ? window.matchMedia('(max-width: 860px)') : null;
+let screenMode = null;
+
+function isCompact() { return !!(compactQuery && compactQuery.matches); }
+
+function setScrim(on) {
+  $('#side-scrim').classList.toggle('shown', !!on && isCompact());
+}
+
+function closeSidebar() {
+  $('#app').classList.remove('m-side');
+  setScrim(false);
+}
+
+function pdfPaneShown() { return !$('#app').classList.contains('pdf-hidden'); }
+
+function updatePaneSwitch() {
+  const pdfOn = pdfPaneShown();
+  $$('#pane-switch .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.pane === (pdfOn ? 'pdf' : 'code')));
+  $('#btn-pdf-toggle').classList.toggle('on', pdfOn && !isCompact());
+}
+
+function refitPdfSoon(ms = 40) {
+  setTimeout(() => { try { pdf.refit(); updatePdfMeta(); } catch (_) {} }, ms);
+}
+
+// `persist` is only ever true from a desktop action: on a phone the pane choice
+// is per-session, it must not rewrite what the desktop window shows.
+function setPane(pane, { persist = false } = {}) {
+  const showPdf = pane === 'pdf';
+  if (showPdf && isCompact()) closeSidebar();
+  $('#app').classList.toggle('pdf-hidden', !showPdf);
+  if (persist) {
+    S.settings.pdfHidden = !showPdf;
+    api.state.patch({ settings: { pdfHidden: S.settings.pdfHidden } });
+  }
+  updatePaneSwitch();
+  if (showPdf) refitPdfSoon(30);
+}
+
+function applyLayout() {
+  const app = $('#app');
+  const compact = isCompact();
+  const mode = compact ? 'compact' : 'wide';
+  const changed = screenMode !== mode;
+  screenMode = mode;
+  document.documentElement.dataset.screen = mode;
+  if (compact) {
+    // Desktop keeps "sidebar collapsed" in settings; the phone drawer is closed
+    // by default and never writes back.
+    app.classList.remove('side-collapsed');
+    if (changed) {
+      closeSidebar();
+      app.classList.add('pdf-hidden');
+    }
+  } else {
+    closeSidebar();
+    app.classList.remove('m-side');
+    app.classList.toggle('side-collapsed', !!S.settings.sideCollapsed);
+    app.classList.toggle('pdf-hidden', !!S.settings.pdfHidden);
+  }
+  updatePaneSwitch();
+  if (changed) refitPdfSoon(90);
+}
+
 // ----------------------------------------------------------------- utils --
 function toast(msg, ms = 2200) {
   const t = $('#toast');
@@ -354,8 +423,7 @@ function applySettings() {
   document.documentElement.dataset.accent = S.settings.accent || 'violet';
   document.documentElement.style.setProperty('--pdf-w', (S.settings.pdfWidth || 46) + '%');
   document.documentElement.style.setProperty('--side-w', (S.settings.sideWidth || 234) + 'px');
-  if (S.settings.sideCollapsed) $('#app').classList.add('side-collapsed');
-  if (S.settings.pdfHidden) $('#app').classList.add('pdf-hidden');
+  applyLayout();
   editor.setTheme(theme);
   editor.setWrap(S.settings.wrap !== false);
   editor.setLineNumbers(S.settings.lineNumbers !== false);
@@ -627,6 +695,7 @@ function renderTree() {
           renderTree();
         });
         row.addEventListener('contextmenu', (e) => { e.preventDefault(); showTreeMenu(e, n); });
+        bindLongPress(row, (x, y) => showTreeMenu({ clientX: x, clientY: y }, n));
         root.appendChild(row);
         if (open) walk(n.children, depth + 1);
       } else {
@@ -643,6 +712,7 @@ function renderTree() {
         }
         row.addEventListener('click', () => (isImage(n.path) ? previewAsset(n.path) : openFile(n.path)));
         row.addEventListener('contextmenu', (e) => { e.preventDefault(); showTreeMenu(e, n); });
+        bindLongPress(row, (x, y) => showTreeMenu({ clientX: x, clientY: y }, n));
         root.appendChild(row);
       }
     }
@@ -674,6 +744,30 @@ function hideMenu() { $('#ctxmenu').classList.add('hidden'); }
 window.addEventListener('click', hideMenu);
 window.addEventListener('blur', hideMenu);
 window.addEventListener('resize', hideMenu);
+
+// A phone has no right button: a long press on a row opens the same menu, and
+// the click that follows the press must not also open the file.
+function bindLongPress(el, open) {
+  let timer = null, x = 0, y = 0, fired = false;
+  const cancel = () => { if (timer) { clearTimeout(timer); timer = null; } };
+  el.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    x = e.clientX; y = e.clientY; fired = false;
+    cancel();
+    timer = setTimeout(() => { timer = null; fired = true; open(x, y); }, 480);
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel();
+  });
+  el.addEventListener('pointerup', cancel);
+  el.addEventListener('pointercancel', cancel);
+  el.addEventListener('click', (e) => {
+    if (!fired) return;
+    fired = false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+}
 
 function showTreeMenu(e, node) {
   const dir = node.type === 'dir' ? node.path : dirOf(node.path);
@@ -1031,6 +1125,7 @@ async function previewAsset(path) {
   img.removeAttribute('src');
   stage.classList.remove('hidden');
   note.classList.add('hidden');
+  if (isCompact()) closeSidebar();
   renderTree();
   if (!isPreviewable(path)) {
     stage.classList.add('hidden');
@@ -1129,6 +1224,8 @@ async function readText(path) {
 
 function openFile(path) {
   if (!S.root) return Promise.resolve();
+  // The tree is an overlay on a phone: picking a file means "show me this file".
+  if (isCompact()) closeSidebar();
   if (path === S.activeTab) { closePreview(); return Promise.resolve(); }
   if (pendingOpens.has(path)) return pendingOpens.get(path);
   const p = doOpenFile(path).finally(() => pendingOpens.delete(path));
@@ -1303,6 +1400,9 @@ function renderProblems() {
 }
 
 function openDrawer(view = 'problems') {
+  // The drawer sits under the editor column, so on a phone the PDF pane would
+  // cover it: bring the editor back first.
+  if (isCompact() && pdfPaneShown()) setPane('code');
   $('#drawer').classList.remove('collapsed');
   setDrawerTab(view);
 }
@@ -1364,6 +1464,9 @@ async function compile({ auto = false, first = false } = {}) {
     if ((!auto || first) && S.settings.openOnError !== false) openDrawer('problems');
   } else if (res.ok) {
     setStatus('good', `Compiled in ${secs}s · ${S.pdfPages} page${S.pdfPages === 1 ? '' : 's'}`);
+    // On a phone there is only room for one pane: a manual compile is a request
+    // to read the result, so show it.
+    if (!auto && isCompact()) setPane('pdf');
   } else {
     setStatus('bad', `Failed · ${secs}s`);
     if (!auto) openDrawer('log');
@@ -1474,6 +1577,15 @@ function wireUI() {
   });
   $('#btn-sidebar').addEventListener('click', toggleSidebar);
   $('#btn-pdf-toggle').addEventListener('click', togglePdf);
+  $$('#pane-switch .seg-btn').forEach((b) => b.addEventListener('click', () => setPane(b.dataset.pane)));
+  $('#side-scrim').addEventListener('click', closeSidebar);
+  // Rotating the phone or dragging the window across the breakpoint switches
+  // the whole shell between one-pane and three-pane layouts.
+  if (compactQuery) {
+    const onScreenChange = () => applyLayout();
+    if (compactQuery.addEventListener) compactQuery.addEventListener('change', onScreenChange);
+    else if (compactQuery.addListener) compactQuery.addListener(onScreenChange);
+  }
   $('#btn-tree-refresh').addEventListener('click', rescan);
   $('#btn-new-file').addEventListener('click', async () => {
     const name = await askText('New file', 'untitled.tex');
@@ -1956,16 +2068,24 @@ function dragGutter(el, onMove) {
 
 function toggleSidebar() {
   const app = $('#app');
+  if (isCompact()) {
+    const open = !app.classList.contains('m-side');
+    app.classList.toggle('m-side', open);
+    setScrim(open);
+    return;
+  }
   app.classList.toggle('side-collapsed');
   S.settings.sideCollapsed = app.classList.contains('side-collapsed');
   api.state.patch({ settings: { sideCollapsed: S.settings.sideCollapsed } });
 }
 function togglePdf() {
+  if (isCompact()) { setPane(pdfPaneShown() ? 'code' : 'pdf'); return; }
   const app = $('#app');
   app.classList.toggle('pdf-hidden');
   S.settings.pdfHidden = app.classList.contains('pdf-hidden');
   api.state.patch({ settings: { pdfHidden: S.settings.pdfHidden } });
-  if (!S.settings.pdfHidden) setTimeout(() => { pdf.refit(); updatePdfMeta(); }, 30);
+  updatePaneSwitch();
+  if (!S.settings.pdfHidden) refitPdfSoon(30);
 }
 
 function showSideView(view) {
@@ -2015,4 +2135,5 @@ window.__leafDebug = {
   openPackageDialog, openNoteDialog, openCommentDialog, showSideView,
   addFiles, importPaths, insertFigures, ensurePackage, previewAsset, closePreview, insertPreviewed, relRef,
   setRoot, renderMainChip, renameFile,
+  setPane, applyLayout, isCompact, toggleSidebar, togglePdf, closeSidebar,
 };

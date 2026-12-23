@@ -100,6 +100,24 @@ have installed (`latexmk` + `synctex`).
 - Files: create, move to Trash, reveal in Finder.
 - Outline follows `\input`/`\include`, with word count for the whole document.
 
+## On a phone
+
+The hosted build (`leaf-web`) opens on a phone as a one-pane workspace:
+
+- Below 860px the shell collapses to a single pane with a **Code | PDF** switch in
+  the top bar. The PDF takes the whole screen while it is selected, and a manual
+  compile jumps straight to it.
+- The file tree lives behind the ☰ button as an overlay drawer: tap a file to open
+  it (the drawer closes), tap the shaded area to dismiss it.
+- Long-press a file or folder for the same menu a right-click gives on the desktop.
+- Controls grow to finger-sized targets, the editor uses at least 16px text (below
+  that iOS zooms the page on focus), and the bars keep clear of the notch, the home
+  indicator and the on-screen keyboard.
+
+Desktop widths and the Electron app are untouched: the layout settings (sidebar
+width, PDF width, collapsed state) are only ever read and written there, so a phone
+session cannot rewrite the desktop window.
+
 ## Keyboard
 
 | Shortcut | Action |

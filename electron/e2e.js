@@ -580,6 +580,60 @@ async function run(win, { project }) {
   await sleep(300);
   await shot('05-final');
 
+  // ------------------------------------------------------------- phone mode --
+  // The window cannot shrink past 920px (minWidth), so a phone is emulated to
+  // prove the one-pane shell, the drawer and the pane switch still work.
+  const dbg = win.webContents.debugger;
+  let emulated = false;
+  try {
+    dbg.attach('1.3');
+    await dbg.sendCommand('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await dbg.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    emulated = true;
+  } catch (e) {
+    add('phone viewport emulation starts', false, String((e && e.message) || e));
+  }
+  if (emulated) {
+    await sleep(800);
+    const layout = await js(`(()=>{const cs=(id)=>getComputedStyle(document.getElementById(id));
+      return { screen: document.documentElement.dataset.screen,
+        paneSwitch: cs('pane-switch').display, sidebar: cs('sidebar').position, pdfToggle: cs('btn-pdf-toggle').display,
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth }})()`);
+    add('phone viewport switches to the one-pane shell',
+      layout.screen === 'compact' && layout.paneSwitch !== 'none' && layout.sidebar === 'absolute'
+      && layout.pdfToggle === 'none' && layout.overflow === false, layout);
+
+    const drawer = await js(`(async()=>{const a=document.getElementById('app');
+      document.getElementById('btn-sidebar').click();
+      const open = a.classList.contains('m-side') && getComputedStyle(document.getElementById('side-scrim')).display === 'block';
+      const row = [...document.querySelectorAll('.tree-row')].find((r) => !r.dataset.dir);
+      row.click();
+      await new Promise((r) => setTimeout(r, 200));
+      return { open, closed: !a.classList.contains('m-side') }})()`);
+    add('phone: sidebar drawer opens, a file tap closes it', drawer.open === true && drawer.closed === true, drawer);
+
+    const panes = await js(`(async()=>{const d=window.__leafDebug;
+      d.setPane('pdf');
+      await new Promise((r) => setTimeout(r, 250));
+      const shown = !document.getElementById('app').classList.contains('pdf-hidden');
+      const active = document.querySelector('#pane-switch .seg-btn.active').dataset.pane;
+      const covers = Math.round(document.getElementById('pdf-col').getBoundingClientRect().width) === window.innerWidth;
+      d.setPane('code');
+      return { shown, active, covers }})()`);
+    add('phone: Code|PDF switch shows the PDF full width',
+      panes.shown === true && panes.active === 'pdf' && panes.covers === true, panes);
+    await shot('06-phone');
+
+    try {
+      await dbg.sendCommand('Emulation.clearDeviceMetricsOverride');
+      await dbg.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false });
+      dbg.detach();
+    } catch (_) {}
+    await sleep(500);
+    add('phone: returning to a wide window restores the three-pane shell',
+      (await js(`document.documentElement.dataset.screen`)) === 'wide');
+  }
+
   return finish(results);
 }
 

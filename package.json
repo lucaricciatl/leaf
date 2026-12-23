@@ -1,6 +1,6 @@
 {
   "name": "leaf",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Leaf — a fast local LaTeX workspace: edit, compile, preview, SyncTeX",
   "main": "electron/main.js",
   "scripts": {

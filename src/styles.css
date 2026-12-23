@@ -566,3 +566,177 @@ body.dragging-files .tree-row.drop-target { box-shadow: inset 0 0 0 2px var(--ac
 [data-theme="light"] .ap-stage img { box-shadow: 0 6px 22px rgba(20,25,40,.18); }
 .ap-note { flex: 1; display: flex; align-items: center; justify-content: center; padding: 26px; color: var(--muted); font-size: 12.5px; text-align: center; line-height: 1.55; }
 
+/* ----------------------------------------------------------- smartphone -- */
+/* Leaf is a desktop shell: file tree, editor and PDF live side by side and the
+   controls are mouse-sized. A phone has ~390px and a finger, so below 860px the
+   panes stack into one at a time, the tree slides over the editor as a drawer,
+   and the controls grow. Nothing here applies to the desktop window. */
+
+#pane-switch { display: none; }
+#side-scrim { display: none; }
+.touch-hint { display: none; }
+
+/* Mobile browsers resolve 100vh to the *largest* viewport (URL bar hidden), so
+   the status bar can sit under the address bar. dvh tracks the real height. */
+@supports (height: 100dvh) {
+  #app { height: 100dvh; }
+}
+
+/* The editor is a CodeMirror contenteditable: below 16px iOS zooms the page on
+   focus, which pushes the caret off screen. Keep it legible instead. */
+@media (prefers-reduced-motion: reduce) {
+  .drawer, #sidebar { transition: none; }
+}
+
+@media (max-width: 860px) {
+  html, body { overscroll-behavior: none; }
+  body { font-size: 13.5px; }
+
+  /* topbar: no traffic lights to dodge, no room for chrome ------------------ */
+  #topbar { padding: 0 8px; gap: 6px; height: 48px; -webkit-app-region: no-drag; }
+  .brand, #btn-open, #sync-chip, #main-chip { display: none !important; }
+  .tb-center {
+    position: static; transform: none; max-width: none;
+    flex: 1; min-width: 0; justify-content: flex-start;
+  }
+  .tb-center > .chip { max-width: 100%; min-width: 0; }
+  #project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tb-right { gap: 6px; margin-left: 0; }
+  #pane-switch { display: inline-flex; flex: none; }
+  #pane-switch .seg-btn { padding: 0 9px; }
+
+  /* sidebar becomes an overlay drawer, opened by ☰ -------------------------- */
+  #sidebar {
+    position: absolute; top: 0; bottom: 0; left: 0; z-index: 34;
+    width: min(84vw, 320px); min-width: 0;
+    display: flex !important;                        /* side-collapsed must not un-draw it here */
+    transform: translateX(-102%); transition: transform .2s ease;
+    box-shadow: 10px 0 30px rgba(0, 0, 0, .5);
+  }
+  #app.m-side #sidebar { transform: none; }
+  #side-scrim.shown {
+    display: block; position: absolute; inset: 0; z-index: 33;
+    background: rgba(5, 7, 10, .5);
+    animation: fadein .16s ease-out;
+  }
+  @keyframes fadein { from { opacity: 0; } }
+  #gutter-left, #gutter-right { display: none; }
+  #editor-col { min-width: 0; }
+  .side-head { padding: 10px 8px 8px; }
+  .tree-row { height: 36px; }
+
+  /* one pane at a time: the PDF covers the editor while it is shown --------- */
+  #pdf-col { position: absolute; inset: 0; width: auto; min-width: 0; z-index: 24; }
+  #pdf-toolbar { height: 40px; padding: 0 8px; gap: 4px; }
+  #pdf-scroll { overscroll-behavior: contain; }
+  #pdf-pages { padding: 12px 10px 30vh; }
+
+  /* problems/log/terminal as a bottom sheet --------------------------------- */
+  .drawer { height: 44vh; max-height: 340px; }
+  .drawer-head { padding: 6px 8px; }
+
+  /* editor ---------------------------------------------------------------- */
+  .cm-line { padding: 0 12px 0 4px; }
+  .cm-content { padding: 12px 0 40vh; }
+  .cm-scroller { font-size: max(16px, var(--editor-font, 13px)); }
+  /* the number column stays (error lines are jumped to by it) but stops eating
+     a tenth of a 390px screen */
+  .cm-lineNumbers .cm-gutterElement { padding: 0 4px 0 6px; font-size: 10.5px; }
+  .cm-gutters { padding-right: 0; }
+  #btn-pdf-toggle { display: none; }        /* the Code|PDF switch replaces it */
+
+  /* statusbar: keep the file and the compile state, drop the rest ---------- */
+  #statusbar {
+    height: 30px; gap: 10px; padding: 0 10px;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  #sb-cursor, #sb-words, #sb-engine { display: none !important; }
+  #sb-file { max-width: 52%; }
+
+  /* start screen ---------------------------------------------------------- */
+  .empty { inset: 48px 0 30px 0; }
+  .empty-card { width: min(560px, 90vw); }
+  .empty-hero { flex-direction: column; gap: 6px; margin-bottom: 18px; }
+  .empty-hero h1 { font-size: 23px; }
+  .empty-hero p { text-align: center; }
+  .empty-actions { flex-direction: column; }
+  .empty-actions .btn.big { width: 100%; justify-content: center; }
+  .empty-hint { display: none; }
+  .empty-hint.touch-hint { display: block; }
+  .recent-wrap { margin-top: 22px; }
+  /* project roots are noise in a 390px row — the name is the choice */
+  .recent-item .rp { display: none; }
+  /* nothing to switch to before a project is open */
+  #app.no-project #pane-switch { display: none; }
+
+  /* dialogs: full-width sheets, 16px fields so iOS does not zoom on focus ---- */
+  .modal { width: auto; max-width: 94vw; padding: 16px; }
+  .modal.settings { max-height: 88dvh; }
+  .templates { grid-template-columns: 1fr; }
+  .modal-actions { flex-wrap: wrap; }
+  .field input, .ta, .pkg-search, .term-input { font-size: 16px; }
+  .set-row { gap: 10px; }
+  .set-row .seg { flex-wrap: wrap; justify-content: flex-end; }
+
+  /* asset preview --------------------------------------------------------- */
+  .ap-head { flex-wrap: wrap; padding: 8px 10px; gap: 8px; }
+  .ap-stage { padding: 10px; }
+
+  .toast { bottom: calc(40px + env(safe-area-inset-bottom, 0px)); max-width: 88vw; }
+  .ctxmenu { min-width: 200px; }
+  /* keyboard hints are lies on a phone */
+  .ctx-item .k { display: none; }
+}
+
+@media (max-width: 620px) {
+  #compile-label { display: none; }
+  #btn-compile { padding: 0 12px; }
+  #pane-switch .seg-btn { padding: 0 7px; font-size: 11px; }
+  #sb-file { max-width: 46%; }
+  .pdf-group.grow { display: none; }
+}
+
+/* A phone on its side has ~390px of height: every pixel of chrome is a line of
+   code, so the bars get thinner. */
+@media (max-height: 480px) and (max-width: 900px) {
+  #topbar { height: 42px; }
+  .tabs { height: 32px; }
+  #statusbar { height: 24px; }
+  #pdf-toolbar { height: 34px; }
+  .drawer { height: 60vh; max-height: none; }
+  .empty { overflow-y: auto; align-items: flex-start; padding: 14px 0; }
+  .empty-hero { margin-bottom: 12px; }
+  .empty-hero h1 { font-size: 20px; }
+  .recent-wrap { margin-top: 14px; }
+}
+
+/* Finger-sized targets wherever the pointer is a finger (phones, tablets). */
+@media (pointer: coarse) {
+  * { -webkit-tap-highlight-color: transparent; }
+  button, .tree-row, .tab, .seg-btn, .chip, .recent-item, .prob, .swatch { touch-action: manipulation; }
+  .icon-btn { width: 34px; height: 34px; border-radius: 9px; }
+  .icon-btn.small { width: 30px; height: 30px; }
+  .btn { height: 34px; }
+  .btn.tiny { height: 27px; }
+  .btn.big { height: 42px; }
+  .seg-btn { height: 30px; }
+  .chip { height: 29px; }
+  .tab { min-width: 104px; height: 40px; }
+  /* hover-revealed affordances never appear on touch: keep them visible */
+  .tab-x { opacity: .55; width: 22px; height: 22px; }
+  .tab-x:active { background: var(--panel-3); opacity: 1; }
+  .note-del { opacity: .5; width: 22px; height: 22px; }
+  .link-btn { padding: 6px 8px; }
+  .ctx-item { padding: 10px; font-size: 13.5px; }
+  .prob { padding: 10px 9px; }
+  .recent-item { padding: 10px 8px; }
+  .pkg-item { padding: 11px 9px; }
+  .switch { width: 40px; height: 23px; }
+  .switch > span { width: 17px; height: 17px; }
+  .switch[aria-checked="true"] > span { transform: translateX(17px); }
+  .zoom-group .icon-btn { width: 30px; height: 26px; }
+  .term-quick .chip.mini { height: 26px; }
+  .stepper button { width: 30px; height: 28px; }
+  .cm-tooltip.cm-tooltip-autocomplete > ul > li { padding: 9px 10px; }
+}
+
