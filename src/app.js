@@ -515,7 +515,12 @@ function renderRecents() {
     b.className = 'recent-item';
     b.innerHTML = '<span class="rn"></span><span class="rp"></span>';
     b.querySelector('.rn').textContent = p.split('/').pop();
-    b.querySelector('.rp').textContent = p;
+    // The name is already on the left; show the folder it lives in. The raw path
+    // was rendered right-to-left to keep its tail visible, which reordered the
+    // slashes into something unreadable ("welcome/root/leaf-projects/welcome").
+    const folder = dirOf(p);
+    b.querySelector('.rp').textContent = folder || '/';
+    b.title = p;
     b.addEventListener('click', async () => {
       try { await openProject(await api.openProject(p)); } catch (e) { toast('Cannot open: ' + e.message); }
     });
@@ -622,6 +627,39 @@ function flattenFiles(nodes, acc = []) {
     else acc.push(n);
   }
   return acc;
+}
+
+// New file or folder, from the sidebar's buttons or a row's context menu.
+// `dir` is the folder to create it in ('' = project root).
+async function newEntry(kind, dir = '') {
+  if (!S.root) { toast('Open a project first'); return null; }
+  const isDir = kind === 'dir';
+  const typed = await askText(isDir ? 'New folder' : 'New file', (dir ? dir + '/' : '') + (isDir ? 'sections' : 'untitled.tex'));
+  if (!typed) return null;
+  const rel = typed.replace(/^\/+/, '').replace(/\/+$/, '').trim();
+  if (!rel) return null;
+  if (S.fileList.some((f) => f.path === rel) || S.files.some((f) => f.path === rel)) {
+    toast((rel.split('/').pop()) + ' already exists');
+    return null;
+  }
+  try {
+    const res = await api.create(S.root, rel, kind);
+    if (res && res.files) { S.files = res.files; S.fileList = flattenFiles(res.files); }
+  } catch (e) {
+    toast('Cannot create ' + rel + ': ' + String((e && e.message) || e).replace(/^Error:\s*/, ''));
+    return null;
+  }
+  // Show what was just made: open every parent folder and the new one itself,
+  // and make sure the Files panel is the one on screen.
+  const parts = rel.split('/');
+  let acc = '';
+  for (const part of parts) { acc = acc ? acc + '/' + part : part; S.expanded.add(acc); }
+  if (!S.expanded.has(dirOf(rel))) S.expanded.add(dirOf(rel));
+  showSideView('files');
+  await rescan();
+  if (isDir) toast('Created folder ' + rel);
+  else await openFile(rel);
+  return rel;
 }
 
 async function rescan() {
@@ -760,7 +798,16 @@ function renderTree() {
     }
   };
   walk(S.files, 0);
-  $('#side-stats').textContent = `${S.fileList.length} files`;
+  renderSideStats();
+}
+
+function countDirs(nodes) {
+  let n = 0;
+  for (const x of nodes || []) {
+    if (x.type !== 'dir') continue;
+    n += 1 + countDirs(x.children);
+  }
+  return n;
 }
 
 // --------------------------------------------------------------- context --
@@ -827,22 +874,11 @@ function showTreeMenu(e, node) {
   }
   items.push({
     label: 'New File…', key: '⌘N',
-    run: async () => {
-      const name = await askText('New file', (dir ? dir + '/' : '') + 'untitled.tex');
-      if (!name) return;
-      await api.create(S.root, name, 'file');
-      await rescan();
-      openFile(name);
-    },
+    run: () => newEntry('file', dir),
   });
   items.push({
     label: 'New Folder…',
-    run: async () => {
-      const name = await askText('New folder', (dir ? dir + '/' : '') + 'sections');
-      if (!name) return;
-      await api.create(S.root, name, 'dir');
-      await rescan();
-    },
+    run: () => newEntry('dir', dir),
   });
   items.push({ label: 'Add Files…', run: () => addFiles({ dest: dir }) });
   if (api.addFolder) items.push({ label: 'Add Folder…', run: () => addFiles({ dest: dir, kind: 'folder' }) });
@@ -1351,8 +1387,17 @@ function updateStatusFile() {
 
 function updateCounts() {
   $('#sb-words').textContent = S.words ? fmt(S.words) + ' words' : '';
-  const n = S.fileList.length;
-  $('#side-stats').textContent = n ? `${n} file${n === 1 ? '' : 's'}` : '';
+  renderSideStats();
+}
+
+// One place for the sidebar footer, so "4 files · 2 folders" cannot be
+// overwritten by the file-count-only version this used to be.
+function renderSideStats() {
+  const files = S.fileList.length;
+  const dirs = countDirs(S.files);
+  const text = (files ? `${files} file${files === 1 ? '' : 's'}` : '')
+    + (dirs ? (files ? ' · ' : '') + `${dirs} folder${dirs === 1 ? '' : 's'}` : '');
+  $('#side-stats').textContent = text;
 }
 
 // -------------------------------------------------------------- symbols --
@@ -1634,13 +1679,8 @@ function wireUI() {
     else if (compactQuery.addListener) compactQuery.addListener(onScreenChange);
   }
   $('#btn-tree-refresh').addEventListener('click', rescan);
-  $('#btn-new-file').addEventListener('click', async () => {
-    const name = await askText('New file', 'untitled.tex');
-    if (!name) return;
-    await api.create(S.root, name, 'file');
-    await rescan();
-    openFile(name);
-  });
+  $('#btn-new-file').addEventListener('click', () => newEntry('file'));
+  $('#btn-new-folder').addEventListener('click', () => newEntry('dir'));
   $('#btn-add-file').addEventListener('click', () => addFiles({}));
 
   // asset preview
@@ -1846,11 +1886,35 @@ function wireUI() {
       hideMenu();
       hideModals();
       if (S.previewPath) closePreview();
-      if (!$('#drawer').classList.contains('collapsed')) { /* keep drawer */ }
+      if (isCompact() && $('#app').classList.contains('m-side')) closeSidebar();
     }
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j' && e.shiftKey) { e.preventDefault(); forwardSync(); }
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveActive().then(() => toast('Saved')); }
+    const mod = e.metaKey || e.ctrlKey;
+    const k = (e.key || '').toLowerCase();
+    if (mod && e.key.toLowerCase() === 'j' && e.shiftKey) { e.preventDefault(); forwardSync(); }
+    if (mod && k === 's') { e.preventDefault(); saveActive().then(() => toast('Saved')); }
+    // New file has no menu item of its own, so it is bound here for both builds.
+    if (mod && !e.altKey && !e.shiftKey && (k === 'n' || e.key === 'n')) { e.preventDefault(); newEntry('file'); return; }
+    // Everything else below comes from the native menu in the desktop app. A
+    // browser tab has no menu, so the shortcuts the UI advertises (⌘O, ⌘⏎, ⌘B,
+    // ⌘⇧P, ⌘,) have to be handled here instead — but only where there is no menu.
+    if (!mod || e.altKey || typeof api.pathForFile === 'function') return;
+    if (!e.shiftKey) {
+      if (k === 'o') { e.preventDefault(); pickProject(); }
+      else if (k === 'b') { e.preventDefault(); toggleSidebar(); }
+      else if (k === ',' || e.key === ',') { e.preventDefault(); showModal('modal-settings'); }
+      else if (e.key === 'Enter') { e.preventDefault(); compile({}); }
+    } else if (k === 'p') { e.preventDefault(); togglePdf(); }
   });
+  // ⌥⌘M / ⌥⌘C / ⌥⌘P (margin note, comment, package) in the browser build.
+  if (typeof api.pathForFile !== 'function') {
+    window.addEventListener('keydown', (e) => {
+      if (!(e.metaKey || e.ctrlKey) || !e.altKey) return;
+      const k = (e.key || '').toLowerCase();
+      if (k === 'm') { e.preventDefault(); openNoteDialog(); }
+      else if (k === 'c') { e.preventDefault(); openCommentDialog(); }
+      else if (k === 'p') { e.preventDefault(); openPackageDialog(); }
+    });
+  }
 
   const ro = new ResizeObserver(() => debounce('refit', 90, () => { pdf.refit(); updatePdfMeta(); }));
   ro.observe($('#pdf-scroll'));

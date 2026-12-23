@@ -374,7 +374,7 @@ button { font-family: inherit; font-size: inherit; color: inherit; background: n
 }
 .recent-item:hover { background: var(--panel-2); color: var(--text); }
 .recent-item .rn { font-weight: 550; }
-.recent-item .rp { font-family: var(--mono); font-size: 10.5px; color: var(--muted); margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; max-width: 62%; }
+.recent-item .rp { font-family: var(--mono); font-size: 10.5px; color: var(--muted); margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 62%; }
 .empty-hint { margin-top: 26px; color: var(--muted); font-size: 11px; }
 kbd {
   font-family: var(--mono); font-size: 10.5px; padding: 1px 5px; border-radius: 4px;
@@ -703,7 +703,11 @@ body.dragging-files .tree-row.drop-target { box-shadow: inset 0 0 0 2px var(--ac
   #sb-cursor, #sb-words, #sb-engine { display: none !important; }
   /* the shim's "Saved 06:39:43 PM" badge costs a third of a 390px status bar */
   #lw-saved { display: none !important; }
-  #sb-file { max-width: 52%; }
+  #sb-file { max-width: 100%; min-width: 0; }
+  /* the compile status keeps its natural width; the file name ellipsizes into
+     whatever is left instead of both being squeezed to nothing */
+  .sb-right { flex: none; }
+  #sb-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60vw; }
 
   /* start screen ---------------------------------------------------------- */
   .empty { inset: 48px 0 30px 0; }

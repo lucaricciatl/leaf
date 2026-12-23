@@ -97,7 +97,10 @@ have installed (`latexmk` + `synctex`).
   lines that point at it, from whichever folder the reference is written in. Commented
   out references are left alone.
 - Per-project engine: `auto`, `pdflatex`, `xelatex` or `lualatex`.
-- Files: create, move to Trash, reveal in Finder.
+- Files and folders: create either one from the sidebar footer (new folder, new
+  file) or from any row's context menu — a folder's own menu creates inside it,
+  `⌘N` makes a new file, and the new entry is expanded and shown. Rename, move to
+  Trash, reveal in Finder.
 - Outline follows `\input`/`\include`, with word count for the whole document.
 
 ## On a phone

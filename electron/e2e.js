@@ -203,6 +203,38 @@ async function run(win, { project }) {
 
   await js(`(async()=>{const d=window.__leafDebug; try{await d.api.remove(d.S.root,'notes.tex')}catch(e){}; await d.rescan(); return true})()`);
 
+  // ------------------------------------------------------------- folders ----
+  // New Folder in the sidebar footer and in a folder's context menu, with the
+  // new folder expanded and counted in the sidebar footer.
+  const folders = await js(`(async()=>{const d=window.__leafDebug;
+    const btn=document.getElementById('btn-new-folder');
+    const prompt=()=>{const ok=[...document.querySelectorAll('[data-ok]')].pop();
+      const input=[...document.querySelectorAll('.modal-backdrop .modal input')].pop(); return {ok,input}};
+    const answer=(value)=>{const p=prompt(); p.input.value=value; p.ok.click();};
+    btn.click();
+    await new Promise(r=>setTimeout(r,250));
+    const opened=!!prompt().ok;
+    answer('sections');
+    await new Promise(r=>setTimeout(r,900));
+    const rows=()=>[...document.querySelectorAll('#tree .tree-row')].map(r=>(r.dataset.dir?'DIR ':'file ')+r.dataset.path);
+    const afterFirst=rows();
+    // nested, through the folder's context menu
+    d.showTreeMenu({clientX:60,clientY:300},{type:'dir',path:'sections',name:'sections'});
+    await new Promise(r=>setTimeout(r,200));
+    const menuItem=[...document.querySelectorAll('#ctxmenu .ctx-item')].find(b=>/New Folder/.test(b.textContent));
+    menuItem && menuItem.click();
+    await new Promise(r=>setTimeout(r,250));
+    const nestedPrompt=prompt().input.value;
+    answer('sections/intro');
+    await new Promise(r=>setTimeout(r,900));
+    return { opened, afterFirst, nestedPrompt, afterNested: rows(), stats: document.getElementById('side-stats').textContent };
+  })()`);
+  add('New Folder button opens a prompt and creates the folder',
+    folders.opened === true && folders.afterFirst.includes('DIR sections'), folders);
+  add('a folder row can create a nested folder in place',
+    folders.nestedPrompt === 'sections/sections' && folders.afterNested.includes('DIR sections/intro'), folders);
+  add('the sidebar counts folders next to files', /2 folders/.test(folders.stats || ''), { stats: folders.stats });
+
   // ---------------------------------------------------------------- assets --
   // Files dropped on Leaf are imported with the same IPC the open dialog uses.
   const dropDir = await fs.mkdtemp(path.join(os.tmpdir(), 'leaf-drop-'));
