@@ -244,6 +244,8 @@ button { font-family: inherit; font-size: inherit; color: inherit; background: n
 .cm-completionDetail { color: var(--muted); font-style: normal; margin-left: 10px; font-size: 11px; }
 .cm-completionMatchedText { color: var(--accent); text-decoration: none; }
 .cm-panels { background: var(--panel) !important; border-color: var(--line) !important; }
+/* a narrow editor column (dragged sidebar, or a phone) must not clip the panel */
+.cm-panel.cm-search { flex-wrap: wrap; row-gap: 4px; }
 .cm-panels input { background: var(--panel-2) !important; border: 1px solid var(--line) !important; border-radius: 6px; padding: 3px 7px; color: var(--text); font-family: var(--mono); font-size: 11.5px; }
 .cm-searchMatch { background: rgba(255,180,84,.22); outline: 1px solid rgba(255,180,84,.45); }
 .cm-searchMatch-selected { background: rgba(255,180,84,.4); }
@@ -272,7 +274,13 @@ button { font-family: inherit; font-size: inherit; color: inherit; background: n
 .prob-empty { padding: 14px 10px; color: var(--muted); font-size: 12px; }
 
 /* ------------------------------------------------------------------- pdf */
-#pdf-col { width: var(--pdf-w); flex: none; min-width: 280px; display: flex; flex-direction: column; background: var(--pdf-bg); }
+/* A wide sidebar plus a wide PDF pane can ask for more than the window has; the
+   pane gives way instead of pushing its toolbar and page past the right edge.
+   Its toolbar then sheds the optional bits (see the container queries below). */
+#pdf-col {
+  width: var(--pdf-w); flex: 0 1 auto; min-width: 280px; display: flex; flex-direction: column;
+  background: var(--pdf-bg); container-type: inline-size;
+}
 #pdf-toolbar {
   height: 36px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px;
   background: var(--panel); border-bottom: 1px solid var(--line); color: var(--muted);
@@ -308,6 +316,23 @@ button { font-family: inherit; font-size: inherit; color: inherit; background: n
 }
 .pdf-empty-icon { width: 46px; height: 58px; border: 1.5px dashed var(--line); border-radius: 5px; opacity: .8; }
 .pdf-empty p { margin: 2px 0 4px; letter-spacing: .1px; }
+
+/* The PDF toolbar needs ~330px to show everything. Below that it keeps the
+   controls that matter and drops the decoration, so a squeezed pane never
+   clips its buttons off the edge of the window. */
+@container (max-width: 340px) {
+  #pdf-toolbar { gap: 6px; padding: 0 8px; }
+  .pg-label { min-width: 40px; }
+  .zoom-label { min-width: 34px; }
+  #zoom-fit { display: none; }
+}
+@container (max-width: 300px) {
+  #zoom-label { display: none; }
+  #btn-open-pdf { display: none; }
+}
+@container (max-width: 250px) {
+  #btn-sync-src { display: none; }
+}
 
 /* -------------------------------------------------------------- statusbar */
 #statusbar {
@@ -484,6 +509,31 @@ kbd {
 .cm-has-comment { box-shadow: inset 2px 0 0 var(--warn); background: rgba(255,180,84,.055); }
 [data-theme="light"] .cm-has-comment { background: rgba(224,146,31,.08); }
 
+/* ----------------------------------------------------------- diagnostics -- */
+/* The line that broke the build, tinted until the next compile replaces it. */
+.cm-diag-line.error {
+  background: rgba(255, 95, 109, .1);
+  box-shadow: inset 2px 0 0 var(--error);
+}
+.cm-diag-line.warning {
+  background: rgba(255, 180, 84, .075);
+  box-shadow: inset 2px 0 0 var(--warn);
+}
+/* the active line has its own !important background: keep the error colour */
+.cm-activeLine.cm-diag-line.error { background: rgba(255, 95, 109, .17) !important; }
+.cm-activeLine.cm-diag-line.warning { background: rgba(255, 180, 84, .13) !important; }
+[data-theme="light"] .cm-diag-line.error { background: rgba(220, 38, 38, .075); }
+[data-theme="light"] .cm-diag-line.warning { background: rgba(180, 83, 9, .07); }
+[data-theme="light"] .cm-activeLine.cm-diag-line.error { background: rgba(220, 38, 38, .12) !important; }
+[data-theme="light"] .cm-activeLine.cm-diag-line.warning { background: rgba(180, 83, 9, .12) !important; }
+
+/* Marker column: empty and zero-width until a line has a problem. */
+.cm-diag-gutter { min-width: 0; }
+.cm-diag-gutter .cm-gutterElement { display: flex; align-items: center; justify-content: center; padding: 0 1px; }
+.cm-diag-dot { display: block; width: 6px; height: 6px; border-radius: 50%; }
+.cm-diag-dot.error { background: var(--error); box-shadow: 0 0 0 2px rgba(255, 95, 109, .18); }
+.cm-diag-dot.warning { background: var(--warn); box-shadow: 0 0 0 2px rgba(255, 180, 84, .16); }
+
 /* -------------------------------------------------------------- notes ----- */
 .notes-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 8px; color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .8px; }
 .note-item { display: flex; gap: 8px; padding: 8px; border-radius: 8px; cursor: pointer; align-items: flex-start; }
@@ -651,6 +701,8 @@ body.dragging-files .tree-row.drop-target { box-shadow: inset 0 0 0 2px var(--ac
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
   #sb-cursor, #sb-words, #sb-engine { display: none !important; }
+  /* the shim's "Saved 06:39:43 PM" badge costs a third of a 390px status bar */
+  #lw-saved { display: none !important; }
   #sb-file { max-width: 52%; }
 
   /* start screen ---------------------------------------------------------- */

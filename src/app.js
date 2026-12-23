@@ -221,6 +221,30 @@ function updateCommentMarks() {
   editor.setComments(lines);
 }
 
+// ---------------------------------------------------------------- problems --
+// Compile problems are per file, so the editor only marks the ones that belong
+// to the document on screen (the Problems list still shows all of them).
+function diagnosticsFor(path) {
+  if (!path) return [];
+  return S.problems
+    .filter((p) => p && p.line > 0 && (p.file || '') === path)
+    .map((p) => ({ line: p.line, severity: p.severity, message: p.message }));
+}
+function applyDiagnostics() {
+  editor.setDiagnostics(diagnosticsFor(S.activeTab));
+}
+function firstError() {
+  return S.problems.find((p) => p.severity === 'error' && p.line > 0 && p.file) || null;
+}
+async function gotoFirstError() {
+  const p = firstError();
+  if (!p) return;
+  try {
+    if (p.file !== S.activeTab && textualPath(p.file)) await openFile(p.file);
+    if (p.file === S.activeTab) editor.jumpTo(p.line, 1);
+  } catch (_) {}
+}
+
 function renderNotes() {
   const host = $('#notes-list');
   if (!host) return;
@@ -307,7 +331,7 @@ function openPackageDialog() {
 }
 
 // -------------------------------------------------------------- terminal --
-const T = { history: [], idx: -1, active: null };
+const T = { history: [], idx: -1, active: null, available: true };
 
 function termWrite(text, cls) {
   const out = $('#term-out');
@@ -327,7 +351,23 @@ async function termRun(cmd) {
   termWrite(S.name + ' $ ' + cmd + '\n', 'echo');
   T.history = [cmd, ...T.history.filter((c) => c !== cmd)].slice(0, 80);
   T.idx = -1;
-  const res = await api.term.run(S.root, cmd);
+  let res;
+  try {
+    res = await api.term.run(S.root, cmd);
+  } catch (e) {
+    // A deployment without a shell (the hosted build) rejects instead of
+    // answering: say so in the terminal, and stop offering a tab that cannot run.
+    const msg = String((e && e.message) || e);
+    termWrite(msg + '\n', 'meta bad');
+    if (/disabled|not supported|not available|forbidden/i.test(msg)) {
+      T.available = false;
+      const btn = document.querySelector('#drawer-tabs [data-view="terminal"]');
+      if (btn) btn.classList.add('hidden');
+      if (!$('#terminal').classList.contains('hidden')) setDrawerTab('problems');
+      toast('This deployment has no terminal', 3200);
+    }
+    return;
+  }
   if (!res) return;
   if (res.error) { termWrite(res.error + '\n', 'meta bad'); return; }
   T.active = res.id;
@@ -428,7 +468,7 @@ function applySettings() {
   editor.setWrap(S.settings.wrap !== false);
   editor.setLineNumbers(S.settings.lineNumbers !== false);
   const termBtn = document.querySelector('#drawer-tabs [data-view="terminal"]');
-  if (termBtn) termBtn.classList.toggle('hidden', S.settings.terminalTab === false);
+  if (termBtn) termBtn.classList.toggle('hidden', S.settings.terminalTab === false || T.available === false);
   syncSettingsUI();
 }
 
@@ -520,6 +560,7 @@ async function openProject(project) {
   renderTabs();
   renderOutline();
   renderProblems();
+  applyDiagnostics();
   $('#log').textContent = '';
   setStatus('', 'Ready');
 
@@ -551,6 +592,7 @@ function closeProject() {
   S.comments = [];
   S.swapping = true; editor.resetDoc(''); S.swapping = false;
   editor.setComments([]);
+  editor.setDiagnostics([]);
   renderNotes();
   pdf.destroy();
   $('#pdf-pages').innerHTML = '';
@@ -1226,7 +1268,7 @@ function openFile(path) {
   if (!S.root) return Promise.resolve();
   // The tree is an overlay on a phone: picking a file means "show me this file".
   if (isCompact()) closeSidebar();
-  if (path === S.activeTab) { closePreview(); return Promise.resolve(); }
+  if (path === S.activeTab) { closePreview(); applyDiagnostics(); return Promise.resolve(); }
   if (pendingOpens.has(path)) return pendingOpens.get(path);
   const p = doOpenFile(path).finally(() => pendingOpens.delete(path));
   pendingOpens.set(path, p);
@@ -1257,6 +1299,7 @@ async function doOpenFile(path) {
   renderTree();
   updateStatusFile();
   updateCommentMarks();
+  applyDiagnostics();
   editor.focus();
 }
 
@@ -1444,6 +1487,7 @@ async function compile({ auto = false, first = false } = {}) {
   $('#sb-engine').textContent = res.engine || S.engine;
   renderProblems();
   $('#log').textContent = S.log;
+  applyDiagnostics();
 
   const errs = S.problems.filter((p) => p.severity === 'error').length;
   if (res.pdfRel) {
@@ -1462,6 +1506,9 @@ async function compile({ auto = false, first = false } = {}) {
   if (errs) {
     setStatus('bad', `Failed in ${secs}s`);
     if ((!auto || first) && S.settings.openOnError !== false) openDrawer('problems');
+    // A failure is a request to go and look at the line: open the file that owns
+    // the first error and put the cursor on it (the line is tinted by then).
+    if (!auto || first) await gotoFirstError();
   } else if (res.ok) {
     setStatus('good', `Compiled in ${secs}s · ${S.pdfPages} page${S.pdfPages === 1 ? '' : 's'}`);
     // On a phone there is only room for one pane: a manual compile is a request
@@ -2136,4 +2183,5 @@ window.__leafDebug = {
   addFiles, importPaths, insertFigures, ensurePackage, previewAsset, closePreview, insertPreviewed, relRef,
   setRoot, renderMainChip, renameFile,
   setPane, applyLayout, isCompact, toggleSidebar, togglePdf, closeSidebar,
+  applyDiagnostics, diagnosticsFor, gotoFirstError,
 };

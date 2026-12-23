@@ -172,8 +172,9 @@ async function runCompile({ root, mainFile, engine }) {
   }
   args.push(staged.target);
   const started = Date.now();
+  const job = path.basename(mainFile).replace(/\.tex$/i, '');
 
-  return await new Promise((resolve) => {
+  const attempt = () => new Promise((resolve) => {
     let out = '';
     const child = spawn('latexmk', args, { cwd: root, env: ENV(), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     running = child;
@@ -181,63 +182,75 @@ async function runCompile({ root, mainFile, engine }) {
     child.stdout.on('data', append);
     child.stderr.on('data', append);
     const timer = setTimeout(() => { try { process.kill(-child.pid, 'SIGTERM'); } catch (_) {} }, 120000);
+    child.on('error', (err) => { clearTimeout(timer); running = null; resolve({ err }); });
+    child.on('close', (code) => { clearTimeout(timer); running = null; resolve({ code, out }); });
+  });
 
-    child.on('error', (err) => {
-      clearTimeout(timer);
-      running = null;
-      resolve({
-        ok: false, log: String(err), engine: chosen, durationMs: Date.now() - started,
-        alias: staged.alias,
-        problems: [{ severity: 'error', file: mainFile, line: 0, message: 'latexmk not found: ' + err.message }],
-      });
-    });
+  const notFound = (err) => ({
+    ok: false, log: String(err), engine: chosen, durationMs: Date.now() - started, alias: staged.alias,
+    problems: [{ severity: 'error', file: mainFile, line: 0, message: 'latexmk not found: ' + err.message }],
+  });
 
-    child.on('close', async (code) => {
-      clearTimeout(timer);
-      running = null;
-      let pdfExists = false, mtime = 0;
-      try { const st = fss.statSync(pdfAbs); pdfExists = true; mtime = st.mtimeMs; } catch (_) {}
-      const problems = logParse(out, root, mainFile);
-      if (staged.alias) {
-        // errors are reported against the staged copy; point them at the real file
-        for (const p of problems) {
-          if (p.file && p.file.replace(/^\.\//, '') === staged.alias) p.file = mainFile;
-        }
+  let res = await attempt();
+  if (res.err) return notFound(res.err);
+
+  // latexmk remembers a failed run in .leaf-build/<job>.fdb_latexmk and then
+  // refuses to build again until the sources change ("Nothing to do ... gave an
+  // error in previous invocation"). Compiling again with nothing edited would
+  // report that instead of the line that broke, so drop the cache and really
+  // run the engine once more.
+  if (res.code !== 0 && /gave an error in previous invocation/i.test(res.out)) {
+    for (const ext of ['.fdb_latexmk', '.fls']) {
+      try { await fs.unlink(path.join(outDir, job + ext)); } catch (_) {}
+    }
+    res = await attempt();
+    if (res.err) return notFound(res.err);
+  }
+
+  {
+    const { code, out } = res;
+    let pdfExists = false, mtime = 0;
+    try { const st = fss.statSync(pdfAbs); pdfExists = true; mtime = st.mtimeMs; } catch (_) {}
+    const problems = logParse(out, root, mainFile);
+    if (staged.alias) {
+      // errors are reported against the staged copy; point them at the real file
+      for (const p of problems) {
+        if (p.file && p.file.replace(/^\.\//, '') === staged.alias) p.file = mainFile;
       }
-      if (problems.some((p) => /I can't find file/i.test(p.message || p.raw || ''))) {
-        const unsafe = await unsafeNamedFiles(root);
-        if (unsafe.length) {
-          problems.push({
-            severity: 'error', file: unsafe[0], line: 0,
-            message: `TeX cannot open “${path.basename(unsafe[0])}”: its name has repeated or edge spaces. Rename it to a name TeX can open.`,
-          });
-        }
-      }
-      if (code !== 0 && !problems.length) {
-        // never leave a failed build with an empty problem list
-        const tail = out.split(/\r?\n/).filter((l) => l.trim()).slice(-4).join(' · ');
+    }
+    if (problems.some((p) => /I can't find file/i.test(p.message || p.raw || ''))) {
+      const unsafe = await unsafeNamedFiles(root);
+      if (unsafe.length) {
         problems.push({
-          severity: 'error', file: mainFile, line: 0,
-          message: `latexmk exited with code ${code}` + (tail ? ': ' + tail.slice(0, 400) : ''),
+          severity: 'error', file: unsafe[0], line: 0,
+          message: `TeX cannot open “${path.basename(unsafe[0])}”: its name has repeated or edge spaces. Rename it to a name TeX can open.`,
         });
       }
-      const errCount = problems.filter((p) => p.severity === 'error').length;
-      const fresh = pdfExists && mtime > before;
-      resolve({
-        ok: code === 0 && pdfExists,
-        code,
-        engine: chosen,
-        log: out,
-        problems,
-        alias: staged.alias,
-        pdfRel: pdfExists ? path.relative(root, pdfAbs) : null,
-        fresh,
-        pdfMtime: mtime,
-        durationMs: Date.now() - started,
-        errorSummary: errCount ? `${errCount} error${errCount > 1 ? 's' : ''}` : '',
+    }
+    if (code !== 0 && !problems.length) {
+      // never leave a failed build with an empty problem list
+      const tail = out.split(/\r?\n/).filter((l) => l.trim()).slice(-4).join(' · ');
+      problems.push({
+        severity: 'error', file: mainFile, line: 0,
+        message: `latexmk exited with code ${code}` + (tail ? ': ' + tail.slice(0, 400) : ''),
       });
-    });
-  });
+    }
+    const errCount = problems.filter((p) => p.severity === 'error').length;
+    const fresh = pdfExists && mtime > before;
+    return {
+      ok: code === 0 && pdfExists,
+      code,
+      engine: chosen,
+      log: out,
+      problems,
+      alias: staged.alias,
+      pdfRel: pdfExists ? path.relative(root, pdfAbs) : null,
+      fresh,
+      pdfMtime: mtime,
+      durationMs: Date.now() - started,
+      errorSummary: errCount ? `${errCount} error${errCount > 1 ? 's' : ''}` : '',
+    };
+  }
 }
 
 function run(cmd, args, cwd) {

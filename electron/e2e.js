@@ -113,12 +113,48 @@ async function run(win, { project }) {
   const afterClick = await js(`window.__leafDebug.editor.cursor()`);
   add('clicking a problem jumps to its line', afterClick.line <= 3, afterClick);
 
+  // ------------------------------------------------------ error in the text --
+  // The line that broke the build has to be marked in the editor itself.
+  const diag = await js(`(()=>{const marks=[...document.querySelectorAll('.cm-line')].map((el,i)=>({n:i+1,cls:el.className}))
+      .filter((r)=>/cm-diag-line/.test(r.cls));
+    const d=window.__leafDebug;
+    return { marks, dots: document.querySelectorAll('.cm-diag-dot.error').length,
+      errLines: d.S.problems.filter((p)=>p.severity==='error'&&p.line>0&&p.file===d.S.activeTab).map((p)=>p.line),
+      title: marks.length ? document.querySelectorAll('.cm-line')[marks[0].n-1].getAttribute('title') : null }})()`);
+  add('the failing line is tinted in the editor, in the open file',
+    diag.marks.length >= 1 && diag.marks.some((m) => /cm-diag-line error/.test(m.cls)) && diag.dots >= 1, diag);
+  add('the tinted line carries the compiler message',
+    !!diag.title && /Undefined control sequence/i.test(diag.title), { title: diag.title });
+
+  // A manual compile is a request to look at the error: cursor on the first one.
+  const jump = await js(`(async()=>{const d=window.__leafDebug;
+    d.S.settings.openOnError=false;
+    await d.compile({auto:false});
+    const first = d.S.problems.find((p)=>p.severity==='error'&&p.line>0);
+    const line = d.editor.cursor().line;
+    // the active-line highlight is focus-dependent, so look at the line itself
+    const el = document.querySelectorAll('.cm-line')[line-1];
+    return { first: first && first.line, line, cls: el ? el.className : null };})()`);
+  add('a manual compile puts the cursor on the first error',
+    !!jump.first && jump.line === jump.first && /cm-diag-line error/.test(jump.cls || ''), jump);
+
+  // Compiling again without touching anything must still report the real error:
+  // latexmk caches a failed run and otherwise answers "Nothing to do".
+  const again = await js(`(async()=>{const d=window.__leafDebug;
+    await d.compile({auto:false});
+    return { problems: d.S.problems.map((p)=>[p.severity,p.line,p.message.slice(0,40)]),
+      nothingToDo: d.S.problems.some((p)=>/Nothing to do|previous invocation/i.test(p.message||'')) };})()`);
+  add('a second compile with no edits still reports the real error',
+    again.nothingToDo === false && again.problems.some((p) => /Undefined control sequence/i.test(p[2])), again);
+
   // remove the error
   await js(`(()=>{const d=window.__leafDebug;const v=d.editor.view;const t=v.state.doc.toString().replace('\\\\thiscommanddoesnotexist\\n','');
     v.dispatch({changes:{from:0,to:v.state.doc.length,insert:t}});return true})()`);
   await waitFor(`window.__leafDebug.S.problems.every(p=>p.severity!=='error') && !window.__leafDebug.S.compiling && window.__leafDebug.S.lastCompile.ok`, 40000);
   const s4 = await state();
   add('errors clear after fix and recompile', !s4.problems.some((p) => p.severity === 'error'), s4.problems.slice(0, 2));
+  add('the error tint clears with the error',
+    (await js(`document.querySelectorAll('.cm-diag-line.error').length`)) === 0);
 
   // ----------------------------------------------------------- forward sync --
   await js(`(async()=>{const d=window.__leafDebug;

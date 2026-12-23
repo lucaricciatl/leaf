@@ -1,12 +1,12 @@
 // CodeMirror 6 LaTeX editor: syntax, TeX-aware editing, completions, sync hooks.
 import { EditorView, keymap, drawSelection, highlightActiveLine, highlightActiveLineGutter, lineNumbers, highlightSpecialChars, dropCursor } from '@codemirror/view';
-import { EditorState, Compartment, StateEffect, StateField, RangeSetBuilder } from '@codemirror/state';
+import { EditorState, Compartment, StateEffect, StateField, RangeSetBuilder, RangeSet } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { StreamLanguage, syntaxHighlighting, HighlightStyle, bracketMatching, foldGutter, foldKeymap, indentOnInput } from '@codemirror/language';
 import { stex } from '@codemirror/legacy-modes/mode/stex';
 import { searchKeymap, highlightSelectionMatches, search } from '@codemirror/search';
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, snippet } from '@codemirror/autocomplete';
-import { Decoration } from '@codemirror/view';
+import { Decoration, gutter, GutterMarker } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 
 // ------------------------------------------------------------------ theme --
@@ -185,6 +185,60 @@ const flashField = StateField.define({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+// ------------------------------------------------------------- diagnostics --
+// A compile error has to be visible on the line that caused it, not only as a
+// row in the Problems list. The decorations map through edits, so the tint
+// stays on the broken line while it is being fixed, until the next compile
+// replaces the set.
+const setDiags = StateEffect.define();
+
+class DiagMarker extends GutterMarker {
+  constructor(sev) { super(); this.sev = sev; }
+  eq(other) { return other.sev === this.sev; }
+  toDOM() {
+    const el = document.createElement('span');
+    el.className = 'cm-diag-dot ' + this.sev;
+    return el;
+  }
+}
+
+const emptyDiags = { deco: Decoration.none, marks: RangeSet.empty };
+const diagField = StateField.define({
+  create: () => emptyDiags,
+  update(val, tr) {
+    let next = { deco: val.deco.map(tr.changes), marks: val.marks.map(tr.changes) };
+    for (const e of tr.effects) {
+      if (!e.is(setDiags)) continue;
+      const rows = [...(e.value || [])]
+        .filter((d) => d && d.line > 0)
+        .sort((a, b) => a.line - b.line);
+      const deco = [];
+      const marks = [];
+      const seen = new Set();
+      for (const d of rows) {
+        const n = Math.max(1, Math.min(d.line, tr.state.doc.lines));
+        if (seen.has(n)) continue;                 // one tint per line, first severity wins
+        seen.add(n);
+        const line = tr.state.doc.line(n);
+        const sev = d.severity === 'warning' ? 'warning' : 'error';
+        deco.push(Decoration.line({
+          class: 'cm-diag-line ' + sev,
+          attributes: d.message ? { title: d.message } : undefined,
+        }).range(line.from));
+        marks.push(new DiagMarker(sev).range(line.from));
+      }
+      next = { deco: Decoration.set(deco, true), marks: RangeSet.of(marks, true) };
+    }
+    return next;
+  },
+  provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
+});
+
+const diagGutter = gutter({
+  class: 'cm-diag-gutter',
+  markers: (v) => v.state.field(diagField).marks,
+});
+
 // ------------------------------------------------------------- completion --
 let ctx = { labels: [], citations: [], files: [], root: null };
 export function setCompletionContext(next) { ctx = { ...ctx, ...next }; }
@@ -291,6 +345,8 @@ export function createEditor(parent, handlers) {
   const wrapComp = new Compartment();
   const gutterComp = new Compartment();
   const extensions = [
+        diagGutter,
+        diagField,
         gutterComp.of([lineNumbers(), highlightActiveLineGutter()]),
         highlightSpecialChars(),
         history(),
@@ -389,6 +445,10 @@ export function createEditor(parent, handlers) {
     },
     setComments(lines) {
       view.dispatch({ effects: setCommentLines.of(new Set(lines || [])) });
+    },
+    // [{ line, severity: 'error'|'warning', message }] for the document on screen.
+    setDiagnostics(list) {
+      view.dispatch({ effects: setDiags.of(list || []) });
     },
     setWrap(on) {
       view.dispatch({ effects: wrapComp.reconfigure(on ? EditorView.lineWrapping : []) });
