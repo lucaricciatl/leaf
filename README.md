@@ -27,6 +27,9 @@ have installed (`latexmk` + `synctex`).
 - Engine per project: `pdflatex`, `xelatex`, `lualatex`, or `auto`
   (honours `% !TEX program = …` and picks xelatex when `fontspec` is loaded).
 - Compiler log parsed into Problems with file:line — click a row to jump to it.
+- BibLaTeX works in a single compile: biber runs inside the same latexmk pass, and
+  Problems are read from the final engine pass, so a build that resolved its
+  citations does not report "Citation undefined" from an earlier pass.
 - Full raw log one click away.
 
 **Preview**

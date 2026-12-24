@@ -158,6 +158,11 @@ async function runCompile({ root, mainFile, engine }) {
   // by latexmk. -outdir keeps the PDF flat in .leaf-build/, which is what
   // pdfPathFor() assumes.
   const args = [flag, '-synctex=1', '-interaction=nonstopmode', '-file-line-error', '-f', '-outdir=' + outDir];
+  // BibLaTeX documents need biber, and latexmk will not run it on the first pass
+  // of a fresh build (no .bcf yet when it plans the run): the first compile then
+  // reports "Citation undefined / Please (re)run Biber" and prints an empty
+  // bibliography. $bibtex_use = 2 makes it run biber within that same invocation.
+  args.push('-e', '$bibtex_use = 2;');
   if (staged.alias) {
     // keep the PDF named after the real document even though the input is the safe copy
     const job = path.basename(mainFile).replace(/\.tex$/i, '');
@@ -211,7 +216,13 @@ async function runCompile({ root, mainFile, engine }) {
     const { code, out } = res;
     let pdfExists = false, mtime = 0;
     try { const st = fss.statSync(pdfAbs); pdfExists = true; mtime = st.mtimeMs; } catch (_) {}
-    const problems = logParse(out, root, mainFile);
+    // Read problems from the LAST engine pass, not from latexmk's whole output:
+    // a biblatex build only resolves its citations after biber has run, and the
+    // earlier passes' "Citation undefined / Please (re)run Biber" warnings would
+    // otherwise be reported for a build that finished clean.
+    let passLog = '';
+    try { passLog = await fs.readFile(path.join(outDir, job + '.log'), 'utf8'); } catch (_) {}
+    const problems = logParse(passLog.length > 200 ? passLog : out, root, mainFile);
     if (staged.alias) {
       // errors are reported against the staged copy; point them at the real file
       for (const p of problems) {
