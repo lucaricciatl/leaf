@@ -83,6 +83,8 @@ have installed (`latexmk` + `synctex`).
 
 **Terminal** (drawer → Terminal)
 - Runs any command inside the project folder with your login shell, streaming output.
+- Available in the hosted build too, when the deployment sets `LEAF_ALLOW_TERM=1`
+  (see `leaf-web/README.md` — there it is a shell for anyone who can reach the port).
 - Command history with ↑/↓, `⌘.` to stop, quick chips for `latexmk`, build files,
   `tail` of the log, and opening `.leaf-build` in Finder.
 - This is the place to poke at a failing build: the raw `latexmk`/`pdflatex` output,

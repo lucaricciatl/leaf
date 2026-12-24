@@ -1812,7 +1812,10 @@ function wireUI() {
   api.term.onExit(({ code, ms }) => {
     T.active = null;
     $('#term-stop').classList.add('hidden');
-    termWrite(`[exit ${code} · ${(ms / 1000).toFixed(1)}s]\n`, code === 0 ? 'meta' : 'meta bad');
+    const secs = (ms / 1000).toFixed(1);
+    // A stopped command exits with no code; say "stopped", not "exit null".
+    if (code === null || code === undefined) termWrite(`[stopped · ${secs}s]\n`, 'meta');
+    else termWrite(`[exit ${code} · ${secs}s]\n`, code === 0 ? 'meta' : 'meta bad');
   });
   $('#term-form').addEventListener('submit', (e) => {
     e.preventDefault();
