@@ -15,9 +15,14 @@ const path = require('node:path');
 
 const INCLUDE_RE = /\\(input|include|subfile|subfileinclude)(\*?[ \t]*\{)([^}]*)(\})/g;
 const MAGIC_RE = /^([ \t]*%[ \t]*!TEX[ \t]+root[ \t]*=[ \t]*)([^\r\n]*?)[ \t]*$/gim;
+// \includegraphics[width=\linewidth]{figures/plot} — no extension is the common
+// case, so the comparison drops it. Moving a figure into figures/ used to leave
+// the document pointing at the old path.
+const GRAPHICS_RE = /\\(includegraphics)(\*?[ \t]*(?:\[[^\]]*\])?[ \t]*\{)([^}]*)(\})/g;
 
 const norm = (p) => path.posix.normalize(String(p).replace(/\\/g, '/')).replace(/^\.\//, '');
 const bare = (p) => norm(p).replace(/\.tex$/i, '');
+const stripExt = (p) => norm(p).replace(/\.[a-z0-9]+$/i, '');
 const hasTex = (p) => /\.tex$/i.test(String(p));
 const dirOf = (rel) => {
   const d = path.posix.dirname(norm(rel));
@@ -46,17 +51,19 @@ function commentStart(line) {
 function rewriteTex(content, fileRel, fromRel, toRel) {
   const fileDir = dirOf(fileRel);
   const fromBare = bare(fromRel);
+  const fromNoExt = stripExt(fromRel);
   const toTex = hasTex(toRel) ? norm(toRel) : norm(toRel) + '.tex';
   const toBare = bare(toTex);
   let refs = 0;
   let magic = 0;
+  let figures = 0;
 
   const rewriteLine = (line) => {
     const cut = commentStart(line);
     const code = cut < 0 ? line : line.slice(0, cut);
     const rest = cut < 0 ? '' : line.slice(cut);
     if (!code) return line;
-    const next = code.replace(INCLUDE_RE, (match, cmd, open, rawRef, close) => {
+    let next = code.replace(INCLUDE_RE, (match, cmd, open, rawRef, close) => {
       const ref = rawRef.trim();
       if (!ref || /[\\{}]/.test(ref)) return match;
       if (bare(path.posix.join(fileDir, ref)) !== fromBare) return match;
@@ -65,6 +72,16 @@ function rewriteTex(content, fileRel, fromRel, toRel) {
       if (hasTex(ref)) target += '.tex';
       refs++;
       return '\\' + cmd + open + target + close;
+    });
+    next = next.replace(GRAPHICS_RE, (match, cmd, open, rawRef, close) => {
+      const ref = rawRef.trim();
+      if (!ref || /[\\{}]/.test(ref)) return match;
+      // "\includegraphics{plot}" and "{plot.png}" both point at the same file.
+      if (stripExt(path.posix.join(fileDir, ref)) !== fromNoExt) return match;
+      const target = relTo(fileDir, toRel);
+      const keep = /\.[a-z0-9]+$/i.test(ref) ? target : stripExt(target);
+      figures++;
+      return '\\' + cmd + open + keep + close;
     });
     return next + rest;
   };
@@ -83,7 +100,7 @@ function rewriteTex(content, fileRel, fromRel, toRel) {
     return prefix + next;
   });
 
-  return { text, refs, magic };
+  return { text, refs, magic, figures };
 }
 
 async function texFilesIn(root, rel = '', depth = 0, acc = []) {
@@ -107,7 +124,7 @@ async function texFilesIn(root, rel = '', depth = 0, acc = []) {
 // Returns the files that changed so the renderer can reload the open ones.
 async function updateAfterRename(root, fromRel, toRel) {
   const updated = [];
-  if (!hasTex(fromRel) || !hasTex(toRel) || norm(fromRel) === norm(toRel)) return { updated };
+  if (norm(fromRel) === norm(toRel)) return { updated };
 
   for (const rel of await texFilesIn(root)) {
     if (rel === norm(toRel)) continue;
@@ -118,13 +135,13 @@ async function updateAfterRename(root, fromRel, toRel) {
       continue;
     }
     const result = rewriteTex(content, rel, norm(fromRel), norm(toRel));
-    if (!result.refs && !result.magic) continue;
+    if (!result.refs && !result.magic && !result.figures) continue;
     try {
       await fs.writeFile(path.posix.join(root, rel), result.text, 'utf8');
     } catch {
       continue;
     }
-    updated.push({ path: rel, refs: result.refs, magic: result.magic });
+    updated.push({ path: rel, refs: result.refs, magic: result.magic, figures: result.figures });
   }
   return { updated };
 }

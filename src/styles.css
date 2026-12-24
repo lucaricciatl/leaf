@@ -179,6 +179,9 @@ button { font-family: inherit; font-size: inherit; color: inherit; background: n
   content: ""; position: absolute; left: 0; top: 5px; bottom: 5px; width: 2px; border-radius: 2px; background: var(--accent);
 }
 .tree-row.dim { opacity: .5; }
+/* rows are draggable onto folders; the dragged row dims while it is in flight */
+body.dragging-row .tree-row[data-dir] { outline: 1px dashed var(--line); }
+.tree-row.dragging { opacity: .45; }
 .tw { width: 12px; height: 12px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
 .tw svg { transition: transform .12s; }
 .tw.open svg { transform: rotate(90deg); }

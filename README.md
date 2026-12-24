@@ -113,6 +113,11 @@ have installed (`latexmk` + `synctex`).
   file) or from any row's context menu — a folder's own menu creates inside it,
   `⌘N` makes a new file, and the new entry is expanded and shown. Rename, move to
   Trash, reveal in Finder.
+- Move things between folders: drag a row onto a folder row (or onto the tree for
+  the project root), or use **Move to…** in the row's menu, which lists the
+  project's folders — that is the way to do it with a finger. `\input{}`,
+  `% !TEX root` and `\includegraphics{}` are rewritten to the new path, in both
+  builds, and the open tab follows.
 - Export: the two arrows in the top bar. **Export project** writes a ZIP of the
   sources, figures and `.bib` (never `.leaf-build/`); **Export PDF** saves the
   compiled PDF. Desktop opens a save dialog and reveals the file; the hosted build

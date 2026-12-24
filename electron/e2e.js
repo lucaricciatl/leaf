@@ -244,6 +244,36 @@ async function run(win, { project }) {
     folders.nestedPrompt === 'sections/sections' && folders.afterNested.includes('DIR sections/intro'), folders);
   add('the sidebar counts folders next to files', /2 folders/.test(folders.stats || ''), { stats: folders.stats });
 
+  // --------------------------------------------------------------- moves ----
+  // A file dragged onto a folder (or "Move to…") is a rename to a new folder;
+  // the tab and the \input{} that points at it have to follow.
+  const moved = await js(`(async()=>{const d=window.__leafDebug;
+    await d.api.create(d.S.root,'moved','dir'); await d.rescan();
+    await d.api.create(d.S.root,'movable.tex','file'); await d.rescan();
+    // put the \input{} in the root document, so the rewrite is unambiguous
+    await d.openFile(d.S.mainFile);
+    const v=d.editor.view;
+    v.dispatch({changes:{from:v.state.doc.length,insert:'\\n\\\\input{movable}\\n'}});
+    await d.saveActive();
+    await d.openFile('movable.tex');
+    await new Promise(r=>setTimeout(r,300));
+    const res=await d.moveEntry('movable.tex','moved');
+    await new Promise(r=>setTimeout(r,700));
+    const main=await d.api.read(d.S.root,d.S.mainFile);
+    const same=await d.moveEntry('moved/movable.tex','moved');
+    await d.api.create(d.S.root,'moved2/sub','dir');
+    await d.rescan();
+    const intoSelf=await d.moveEntry('moved2','moved2/sub');
+    return { moved:!!res, tree:d.S.fileList.map(f=>f.path), tabs:d.S.tabs.map(t=>t.path), active:d.S.activeTab,
+      rewritten:/\\\\input\\{moved\\/movable\\}/.test(main), same:!!same, intoSelf:!!intoSelf }; })()`);
+  add('a file moves into a folder, and its tab and \\input{} follow',
+    moved.moved === true && moved.tree.includes('moved/movable.tex') && moved.tabs.includes('moved/movable.tex')
+      && moved.active === 'moved/movable.tex' && moved.rewritten === true, moved);
+  add('moving into the folder a file is already in is refused',
+    moved.same === false, { same: moved.same });
+  add('a folder cannot be moved into itself',
+    moved.intoSelf === false, { intoSelf: moved.intoSelf });
+
   // ---------------------------------------------------------------- assets --
   // Files dropped on Leaf are imported with the same IPC the open dialog uses.
   const dropDir = await fs.mkdtemp(path.join(os.tmpdir(), 'leaf-drop-'));

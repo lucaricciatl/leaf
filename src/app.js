@@ -758,8 +758,64 @@ function flattenFiles(nodes, acc = []) {
   return acc;
 }
 
-// New file or folder, from the sidebar's buttons or a row's context menu.
-// `dir` is the folder to create it in ('' = project root).
+// Move a file or folder into another folder ('' = project root). Files keep
+// their name; the move is a rename underneath, so tabs, the root document and
+// \input{} / \includegraphics{} references follow it.
+function pathInTree(rel) {
+  const norm = String(rel || '').replace(/\/+$/, '');
+  const walk = (nodes) => {
+    for (const n of nodes || []) {
+      if (n.path === norm) return n;
+      if (n.type === 'dir' && n.children) { const hit = walk(n.children); if (hit) return hit; }
+    }
+    return null;
+  };
+  return walk(S.files);
+}
+
+async function moveEntry(from, destDir = '') {
+  if (!S.root || !from) return null;
+  const dir = String(destDir || '').replace(/\/+$/, '');
+  const name = base(from);
+  const to = dir ? dir + '/' + name : name;
+  const where = dir || 'the project root';
+  if (to === from) { toast('Already in ' + where); return null; }
+  if (pathInTree(to)) { toast(name + ' already exists in ' + where); return null; }
+  const node = pathInTree(from);
+  if (node && node.type === 'dir' && (dir === from || dir.startsWith(from + '/'))) {
+    toast('Cannot move a folder into itself');
+    return null;
+  }
+  try {
+    const res = await renameFile(from, to);
+    if (res) toast('Moved ' + name + ' to ' + where);
+    return res;
+  } catch (e) {
+    toast('Move failed: ' + exportError(e), 4200);
+    return null;
+  }
+}
+
+// "Move to…" asks for a destination by listing the project's folders — a menu
+// works with a mouse, a finger and a keyboard, where a path prompt needs typing.
+function showMoveMenu(node, at) {
+  const dirs = [];
+  const walk = (nodes, depth) => {
+    for (const n of nodes || []) {
+      if (n.type !== 'dir') continue;
+      dirs.push({ path: n.path, depth });
+      walk(n.children, depth + 1);
+    }
+  };
+  walk(S.files, 1);
+  const items = [{ label: 'Project root', run: () => moveEntry(node.path, '') }];
+  for (const d of dirs) {
+    if (node.type === 'dir' && (d.path === node.path || d.path.startsWith(node.path + '/'))) continue;
+    items.push({ label: d.path + '/', run: () => moveEntry(node.path, d.path) });
+  }
+  const pos = at || lastMenuAt || { x: Math.round(window.innerWidth / 2) - 90, y: 140 };
+  showMenu(pos.x, pos.y, items);
+}
 async function newEntry(kind, dir = '') {
   if (!S.root) { toast('Open a project first'); return null; }
   const isDir = kind === 'dir';
@@ -894,6 +950,15 @@ function renderTree() {
       row.className = 'tree-row';
       row.style.paddingLeft = 6 + depth * 11 + 'px';
       row.dataset.path = n.path;
+      // Rows can be dragged onto a folder row to move them (the menu has
+      // "Move to…" for fingers, which cannot drag).
+      row.draggable = true;
+      row.addEventListener('dragstart', (e) => {
+        e.dataTransfer.setData('text/leaf-path', n.path);
+        e.dataTransfer.effectAllowed = 'move';
+        document.body.classList.add('dragging-row');
+      });
+      row.addEventListener('dragend', () => document.body.classList.remove('dragging-row'));
       if (n.type === 'dir') {
         row.dataset.dir = '1';
         const open = S.expanded.has(n.path);
@@ -940,7 +1005,9 @@ function countDirs(nodes) {
 }
 
 // --------------------------------------------------------------- context --
+let lastMenuAt = null;
 function showMenu(x, y, items) {
+  lastMenuAt = { x, y };
   const m = $('#ctxmenu');
   m.innerHTML = '';
   for (const it of items) {
@@ -1019,6 +1086,10 @@ function showTreeMenu(e, node) {
       run: isRoot ? () => {} : () => setRoot(node.path),
     });
   }
+  items.push({
+    label: 'Move to…',
+    run: () => showMoveMenu(node),
+  });
   items.push({
     label: 'Rename…', key: '↩',
     run: async () => {
@@ -2263,6 +2334,7 @@ function wireDrop() {
   const clearMark = () => {
     if (marked) { marked.classList.remove('drop-target'); marked = null; }
     document.body.classList.remove('dragging-files');
+    document.body.classList.remove('dragging-row');
     const el = hintEl();
     if (el) delete el.dataset.dropHint;
   };
@@ -2270,22 +2342,30 @@ function wireDrop() {
     const types = e.dataTransfer && e.dataTransfer.types;
     return !!types && Array.from(types).includes('Files');
   };
+  // A row dragged from the tree carries our own type, so an internal move never
+  // looks like a file import.
+  const isRowDrag = (e) => {
+    const types = e.dataTransfer && e.dataTransfer.types;
+    return !!types && Array.from(types).includes('text/leaf-path');
+  };
   const targetOf = (e) => (e.target instanceof Element ? e.target : null);
 
   window.addEventListener('dragenter', (e) => {
-    if (!hasFiles(e)) return;
+    if (!hasFiles(e) && !isRowDrag(e)) return;
     e.preventDefault();
     setHint(S.root ? 'Drop to add files or a folder to this project' : 'Open a project first, then drop files here');
-    document.body.classList.add('dragging-files');
+    if (hasFiles(e)) document.body.classList.add('dragging-files');
   }, true);
 
   window.addEventListener('dragover', (e) => {
-    if (!hasFiles(e)) return;
+    if (!hasFiles(e) && !isRowDrag(e)) return;
     e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-    document.body.classList.add('dragging-files');
+    const internal = isRowDrag(e);
+    if (e.dataTransfer) e.dataTransfer.dropEffect = internal ? 'move' : 'copy';
+    if (!internal) document.body.classList.add('dragging-files');
     const el = targetOf(e);
     const dirRow = el && el.closest('#tree .tree-row[data-dir]');
+    const inTree = !!(el && el.closest('#tree'));
     if (dirRow !== marked) {
       if (marked) marked.classList.remove('drop-target');
       marked = dirRow;
@@ -2293,18 +2373,32 @@ function wireDrop() {
     }
     setHint(!S.root
       ? 'Open a project first, then drop files here'
-      : dirRow ? 'Drop into ' + dirRow.dataset.path + '/'
-      : 'Drop to add files or a folder to this project');
+      : internal
+        ? (dirRow ? 'Move into ' + dirRow.dataset.path + '/'
+          : inTree ? 'Move to the project root' : 'Drop on the file tree to move')
+        : dirRow ? 'Drop into ' + dirRow.dataset.path + '/'
+        : 'Drop to add files or a folder to this project');
   }, true);
 
   window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) clearMark(); }, true);
   window.addEventListener('dragend', clearMark, true);
 
   window.addEventListener('drop', (e) => {
-    if (!hasFiles(e)) return;
+    const internal = isRowDrag(e);
+    if (!hasFiles(e) && !internal) return;
     e.preventDefault();
     e.stopPropagation();
     clearMark();
+    if (internal) {
+      const from = e.dataTransfer.getData('text/leaf-path');
+      const el = targetOf(e);
+      const dirRow = el && el.closest('#tree .tree-row[data-dir]');
+      const inTree = !!(el && el.closest('#tree'));
+      if (!from) return;
+      if (!inTree) { toast('Drop on a folder row to move ' + base(from)); return; }
+      moveEntry(from, dirRow ? dirRow.dataset.path : '');
+      return;
+    }
     readDropped(e.dataTransfer).then(({ paths, blobs }) => {
       if (!paths.length && !blobs.length) {
         toast('Could not read the dropped files — try the ↑ button instead', 3600);
@@ -2404,5 +2498,6 @@ window.__leafDebug = {
   setRoot, renderMainChip, renameFile,
   setPane, applyLayout, isCompact, toggleSidebar, togglePdf, closeSidebar,
   exportProject, exportPdf, syncExportButtons, newEntry,
+  moveEntry, showMoveMenu,
   applyDiagnostics, diagnosticsFor, gotoFirstError,
 };
