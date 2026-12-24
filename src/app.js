@@ -509,6 +509,61 @@ function showEmpty(on) {
   const compileBtn = $('#btn-compile');
   if (compileBtn) compileBtn.disabled = !!on;
   if (on) { try { setPane('code'); } catch (_) {} }
+  syncExportButtons();
+}
+
+// ------------------------------------------------------------------ export --
+// Two ways out of the app: the project as a ZIP (sources, figures, .bib — not the
+// build folder) and the compiled PDF. The desktop build opens a save dialog; the
+// hosted build downloads through the browser.
+function exportError(e) {
+  return String((e && e.message) || e).replace(/^Error:\s*/, '');
+}
+
+async function exportProject() {
+  if (!S.root) { toast('Open a project first'); return null; }
+  const btn = $('#btn-export-project');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api.exportProject(S.root);
+    if (!res || res.canceled) return null;
+    toast(res.path ? 'Exported to ' + res.path : 'Project ZIP downloaded', 3600);
+    return res;
+  } catch (e) {
+    toast('Export failed: ' + exportError(e), 4200);
+    return null;
+  } finally {
+    syncExportButtons();
+  }
+}
+
+async function exportPdf() {
+  if (!S.root) { toast('Open a project first'); return null; }
+  if (!S.pdfRel) { toast('Compile first — there is no PDF yet'); return null; }
+  const btn = $('#btn-export-pdf');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api.exportPdf(S.root, S.pdfRel);
+    if (!res || res.canceled) return null;
+    toast(res.path ? 'Exported to ' + res.path : 'PDF downloaded', 3600);
+    return res;
+  } catch (e) {
+    toast('Export failed: ' + exportError(e), 4200);
+    return null;
+  } finally {
+    syncExportButtons();
+  }
+}
+
+// No project → nothing to export; no compiled PDF → the PDF button stays dim.
+function syncExportButtons() {
+  const project = !!S.root;
+  const pdf = project && !!S.pdfRel && S.pdfPages > 0;
+  const a = $('#btn-export-project');
+  const b = $('#btn-export-pdf');
+  if (a) a.disabled = !project;
+  if (b) b.disabled = !pdf;
+  if (b) b.title = pdf ? 'Export the compiled PDF (⇧⌥D)' : 'Compile first — nothing to export yet';
 }
 
 function renderRecents() {
@@ -1607,6 +1662,7 @@ function updatePdfMeta() {
   $('#zoom-label').textContent = Math.round(pdf.scale * 100) + '%';
   $('#pg-prev').disabled = S.currentPage <= 1;
   $('#pg-next').disabled = S.currentPage >= S.pdfPages;
+  syncExportButtons();
 }
 
 async function setEngine(engine) {
@@ -1656,6 +1712,9 @@ function wireUI() {
     ];
     if (S.root) {
       items.push({ sep: true });
+      items.push({ label: 'Export Project as ZIP…', key: '⇧⌥E', run: exportProject });
+      items.push({ label: 'Export PDF…', key: '⇧⌥D', run: exportPdf });
+      items.push({ sep: true });
       items.push({ label: 'Add Files…', run: () => addFiles({}) });
       items.push({ label: 'Add Image…', run: () => addFiles({ dest: 'assets', kind: 'image', insert: true }) });
       items.push({ sep: true });
@@ -1685,6 +1744,8 @@ function wireUI() {
     if (compactQuery.addEventListener) compactQuery.addEventListener('change', onScreenChange);
     else if (compactQuery.addListener) compactQuery.addListener(onScreenChange);
   }
+  $('#btn-export-project').addEventListener('click', exportProject);
+  $('#btn-export-pdf').addEventListener('click', exportPdf);
   $('#btn-tree-refresh').addEventListener('click', rescan);
   $('#btn-new-file').addEventListener('click', () => newEntry('file'));
   $('#btn-new-folder').addEventListener('click', () => newEntry('dir'));
@@ -1889,6 +1950,8 @@ function wireUI() {
     if (ch === 'toggle-sidebar') toggleSidebar();
     if (ch === 'toggle-pdf') togglePdf();
     if (ch === 'reveal-build') S.root && api.reveal(S.root, '.leaf-build');
+    if (ch === 'export-project') exportProject();
+    if (ch === 'export-pdf') exportPdf();
   });
 
   window.addEventListener('keydown', (e) => {
@@ -1904,6 +1967,9 @@ function wireUI() {
     if (mod && k === 's') { e.preventDefault(); saveActive().then(() => toast('Saved')); }
     // New file has no menu item of its own, so it is bound here for both builds.
     if (mod && !e.altKey && !e.shiftKey && (k === 'n' || e.key === 'n')) { e.preventDefault(); newEntry('file'); return; }
+    // Export has a menu item only in the desktop app; bind it here for both.
+    if (mod && e.shiftKey && e.altKey && k === 'e') { e.preventDefault(); exportProject(); return; }
+    if (mod && e.shiftKey && e.altKey && k === 'd') { e.preventDefault(); exportPdf(); return; }
     // Everything else below comes from the native menu in the desktop app. A
     // browser tab has no menu, so the shortcuts the UI advertises (⌘O, ⌘⏎, ⌘B,
     // ⌘⇧P, ⌘,) have to be handled here instead — but only where there is no menu.
@@ -2257,5 +2323,6 @@ window.__leafDebug = {
   addFiles, importPaths, insertFigures, ensurePackage, previewAsset, closePreview, insertPreviewed, relRef,
   setRoot, renderMainChip, renameFile,
   setPane, applyLayout, isCompact, toggleSidebar, togglePdf, closeSidebar,
+  exportProject, exportPdf, syncExportButtons, newEntry,
   applyDiagnostics, diagnosticsFor, gotoFirstError,
 };

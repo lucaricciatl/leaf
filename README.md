@@ -109,6 +109,11 @@ have installed (`latexmk` + `synctex`).
   file) or from any row's context menu — a folder's own menu creates inside it,
   `⌘N` makes a new file, and the new entry is expanded and shown. Rename, move to
   Trash, reveal in Finder.
+- Export: the two arrows in the top bar. **Export project** writes a ZIP of the
+  sources, figures and `.bib` (never `.leaf-build/`); **Export PDF** saves the
+  compiled PDF. Desktop opens a save dialog and reveals the file; the hosted build
+  hands the file to the browser's downloads. Both also live in the project menu
+  (tap the project name on a phone).
 - Outline follows `\input`/`\include`, with word count for the whole document.
 
 ## On a phone
@@ -147,6 +152,8 @@ session cannot rewrite the desktop window.
 | `⌘⌥C` | Add review comment |
 | `⌘⌥P` | Add LaTeX package |
 | `⌘F` | Find in file |
+| `⇧⌥E` | Export the project as a ZIP |
+| `⇧⌥D` | Export the compiled PDF |
 | `⌘` `+` / `−` / wheel | Zoom the PDF |
 
 ## Develop

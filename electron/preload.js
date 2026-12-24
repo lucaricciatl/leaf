@@ -40,6 +40,8 @@ contextBridge.exposeInMainWorld('leaf', {
   syncInverse: (opts) => ipcRenderer.invoke('synctex:inverse', opts),
   reveal: (root, rel) => ipcRenderer.invoke('shell:reveal', { root, rel }),
   openExternal: (p) => ipcRenderer.invoke('shell:open-external', { p }),
+  exportProject: (root) => ipcRenderer.invoke('export:project', { root }),
+  exportPdf: (root, pdfRel) => ipcRenderer.invoke('export:pdf', { root, pdfRel }),
   image: (root, rel) => ipcRenderer.invoke('read-image', { root, rel }),
   term: {
     run: (root, cmd) => ipcRenderer.invoke('term:run', { root, cmd }),

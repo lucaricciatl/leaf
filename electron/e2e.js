@@ -4,7 +4,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const fss = require('node:fs');
 const os = require('node:os');
-const { app } = require('electron');
+const { app, dialog } = require('electron');
 const tex = require('./texbuild');
 const { scaffold } = require('./scaffold');
 
@@ -656,6 +656,45 @@ async function run(win, { project }) {
   await js(`window.__leafDebug.openDrawer('log')`);
   await sleep(300);
   await shot('05-final');
+
+  // ---------------------------------------------------------------- export --
+  // Desktop export runs through a save dialog; stub it so preload → IPC → zip
+  // runs for real against the fixture project.
+  const exportDir = await fs.mkdtemp(path.join(os.tmpdir(), 'leaf-export-'));
+  const realSave = dialog.showSaveDialog;
+  const saved = [];
+  try {
+    dialog.showSaveDialog = async (_win, opts) => {
+      const name = path.basename((opts && opts.defaultPath) || 'out');
+      saved.push(name);
+      return { canceled: false, filePath: path.join(exportDir, name) };
+    };
+    const ex = await js(`(async () => { const d = window.__leafDebug;
+      if (!d.S.pdfRel || !d.S.pdfPages) await d.compile({ auto: false });
+      const zip = await d.api.exportProject(d.S.root);
+      const pdf = await d.api.exportPdf(d.S.root, d.S.pdfRel);
+      return { zip, pdf, root: d.S.root }; })()`);
+    const zipFiles = await fs.readdir(exportDir);
+    const zipPath = path.join(exportDir, saved[0] || '');
+    const pdfPath = path.join(exportDir, saved[1] || '');
+    const zipBuf = fss.readFileSync(zipPath);
+    const pdfBuf = fss.readFileSync(pdfPath);
+    add('export project writes a ZIP named after the project',
+      zipBuf.length > 0 && zipBuf.slice(0, 2).toString() === 'PK' && /\.zip$/.test(path.basename(zipPath)), { name: path.basename(zipPath), bytes: zipBuf.length });
+    const text = zipBuf.toString('latin1');
+    add('the ZIP holds the sources and skips the build folder',
+      text.includes('e2e-paper.tex') && !text.includes('.leaf-build/'), { mentionsMain: text.includes('e2e-paper.tex') });
+    add('export PDF writes the compiled PDF',
+      pdfBuf.slice(0, 4).toString() === '%PDF' && pdfBuf.length > 800, { name: path.basename(pdfPath), bytes: pdfBuf.length });
+    add('both exports report the saved path back to the renderer',
+      !!ex.zip && !!ex.zip.path && !!ex.pdf && !!ex.pdf.path && ex.zip.path === zipPath, ex);
+    add('the export buttons show the real state', await js(`(()=>{const p=document.getElementById('btn-export-project'),d=document.getElementById('btn-export-pdf');
+      return !p.disabled && !d.disabled && getComputedStyle(p).display !== 'none';})()`));
+  } catch (e) {
+    add('export project/PDF', false, String((e && e.message) || e));
+  } finally {
+    dialog.showSaveDialog = realSave;
+  }
 
   // ------------------------------------------------------------- phone mode --
   // The window cannot shrink past 920px (minWidth), so a phone is emulated to

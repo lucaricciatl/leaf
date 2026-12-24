@@ -10,6 +10,7 @@ const tex = require('./texbuild');
 const { scaffold } = require('./scaffold');
 const assets = require('./assets');
 const texrefs = require('./texrefs');
+const exp = require('./export');
 
 // Keep development/test state isolated from the installed app's real state.
 if (!app.isPackaged) {
@@ -229,6 +230,9 @@ function buildMenu() {
         { label: 'Save', accelerator: 'CmdOrCtrl+S', click: send('save') },
         { label: 'Compile', accelerator: 'CmdOrCtrl+Return', click: send('compile') },
         { type: 'separator' },
+        { label: 'Export Project as ZIP…', accelerator: 'CmdOrCtrl+Alt+E', click: send('export-project') },
+        { label: 'Export PDF…', accelerator: 'CmdOrCtrl+Alt+D', click: send('export-pdf') },
+        { type: 'separator' },
         { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: send('settings') },
         { type: 'separator' },
         { label: 'Reveal Build Folder', click: send('reveal-build') },
@@ -440,6 +444,34 @@ ipcMain.handle('shell:reveal', async (_e, { root, rel }) => {
   shell.showItemInFolder(rel ? safeJoin(root, rel) : root);
 });
 ipcMain.handle('shell:open-external', async (_e, { p }) => { await shell.openPath(p); });
+
+// ----------------------------------------------------------------- export --
+// The renderer asks for a download; the desktop app answers with a save dialog.
+ipcMain.handle('export:project', async (_e, { root }) => {
+  const base = safeJoin(String(root || ''), '');
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: 'Export project as ZIP',
+    defaultPath: path.join(app.getPath('downloads'), exp.zipName(base)),
+    filters: [{ name: 'ZIP archive', extensions: ['zip'] }],
+  });
+  if (canceled || !filePath) return { canceled: true };
+  await exp.exportProject(base, filePath);
+  shell.showItemInFolder(filePath);
+  return { path: filePath, name: path.basename(filePath) };
+});
+
+ipcMain.handle('export:pdf', async (_e, { root, pdfRel }) => {
+  const base = safeJoin(String(root || ''), '');
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: 'Export PDF',
+    defaultPath: path.join(app.getPath('downloads'), exp.pdfName(base, pdfRel)),
+    filters: [{ name: 'PDF', extensions: ['pdf'] }],
+  });
+  if (canceled || !filePath) return { canceled: true };
+  await exp.exportPdf(base, pdfRel, filePath);
+  shell.showItemInFolder(filePath);
+  return { path: filePath, name: path.basename(filePath) };
+});
 
 // ------------------------------------------------------------- terminal --
 const terms = new Map();
