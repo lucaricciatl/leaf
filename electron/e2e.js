@@ -49,6 +49,15 @@ async function run(win, { project }) {
   const startupDone = await waitFor('window.__leafDebug.S.booted === true', 30000);
   add('startup project restore settles before tests take over', startupDone);
 
+  // Landing page: no project is opened just because one was open last time.
+  const landing = await js(`(()=>({
+    noProject: document.getElementById('app').classList.contains('no-project'),
+    picker: !document.getElementById('empty').classList.contains('hidden'),
+    compileDisabled: document.getElementById('btn-compile').disabled,
+    recents: document.querySelectorAll('.recent-item').length }))()`);
+  add('starts on the project picker instead of a project',
+    landing.noProject === true && landing.picker === true && landing.compileDisabled === true, landing);
+
   // Hermetic fixture: every edit happens in a throwaway copy, never in the user's project.
   const fixture = await fs.mkdtemp(path.join(os.tmpdir(), 'leaf-fixture-'));
   await scaffold(fixture, 'article', 'E2E Paper');

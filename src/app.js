@@ -437,10 +437,13 @@ function debounce(key, ms, fn) {
   applySettings();
   renderRecents();
   wireUI();
-  const cli = api.cliPath;
-  const first = cli || S.recents[0];
-  if (first) {
-    try { await openProject(await api.openProject(first)); } catch (e) { if (cli) toast('Cannot open ' + first); }
+  // Land on the project picker. Starting Leaf is not a request to reopen the
+  // last project — that one is a click away under Recent — so only an explicit
+  // path (`leaf /path/to/project`, LEAF_OPEN_PATH, a double-clicked folder)
+  // opens straight away.
+  const launch = api.cliPath;
+  if (launch) {
+    try { await openProject(await api.openProject(launch)); } catch (e) { toast('Cannot open ' + launch); }
   }
   if (!S.root) showEmpty(true);
   S.booted = true;
@@ -502,6 +505,10 @@ function patchSettings(patch) {
 function showEmpty(on) {
   $('#app').classList.toggle('no-project', on);
   $('#empty').classList.toggle('hidden', !on);
+  // Nothing to compile or preview while the project picker is up.
+  const compileBtn = $('#btn-compile');
+  if (compileBtn) compileBtn.disabled = !!on;
+  if (on) { try { setPane('code'); } catch (_) {} }
 }
 
 function renderRecents() {

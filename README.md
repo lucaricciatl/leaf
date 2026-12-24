@@ -88,6 +88,9 @@ have installed (`latexmk` + `synctex`).
 **Project**
 - Open button (⌘O), recent projects, Close Project; unsaved edits are flushed before
   switching, so nothing is lost when you hop between papers.
+- Starting Leaf lands on the project picker (Open / New / recently opened) instead
+  of reopening whatever was open last time. An explicit path — `leaf /path/to/project`,
+  `LEAF_OPEN_PATH=/path`, or opening a folder with the app — still goes straight in.
 - Root document: the file that gets compiled. The chip in the top bar always lists every
   `.tex` in the project, subfolders included, even when there is only one — pick the root
   there or from a file's right-click menu. The choice is remembered per project.

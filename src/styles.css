@@ -132,6 +132,8 @@ button { font-family: inherit; font-size: inherit; color: inherit; background: n
 /* -------------------------------------------------------------- workspace */
 #workspace { flex: 1; display: flex; min-height: 0; position: relative; }
 .no-project #workspace { filter: saturate(.6); }
+/* the project picker has no PDF to show yet */
+#app.no-project #btn-pdf-toggle { display: none; }
 
 #sidebar {
   width: var(--side-w); flex: none; display: flex; flex-direction: column;
