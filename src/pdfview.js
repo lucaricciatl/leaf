@@ -3,6 +3,25 @@ import * as pdfjs from 'pdfjs-dist/build/pdf.mjs';
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.min.mjs', location.href).href;
 
+// A first-page thumbnail for the project list: render small, keep it sharp on
+// retina, tear the document down again (these are one-shot previews, not preview
+// panes). Returns a PNG data URL plus the page count.
+export async function renderThumb(bytes, { width = 96, dpr = 2 } = {}) {
+  const doc = await pdfjs.getDocument({ data: bytes, isEvalSupported: false }).promise;
+  try {
+    const page = await doc.getPage(1);
+    const base1 = page.getViewport({ scale: 1 });
+    const view = page.getViewport({ scale: (width * dpr) / base1.width });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.floor(view.width));
+    canvas.height = Math.max(1, Math.floor(view.height));
+    await page.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport: view }).promise;
+    return { url: canvas.toDataURL('image/png'), pages: doc.numPages, w: Math.round(base1.width), h: Math.round(base1.height) };
+  } finally {
+    try { doc.destroy(); } catch (_) {}
+  }
+}
+
 export class PdfView {
   constructor({ scrollEl, pagesEl, onPage }) {
     this.scrollEl = scrollEl;

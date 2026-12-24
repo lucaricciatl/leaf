@@ -136,6 +136,7 @@ button { font-family: inherit; font-size: inherit; color: inherit; background: n
 #app.no-project #btn-pdf-toggle { display: none; }
 /* nothing to export while the picker is up (the buttons hide, they do not dim) */
 #app.no-project #btn-export-project, #app.no-project #btn-export-pdf { display: none; }
+#app.no-project #btn-home { display: none; }
 .icon-btn:disabled { opacity: .38; cursor: default; }
 .icon-btn:disabled:hover { background: none; color: var(--text-dim); }
 
@@ -373,14 +374,29 @@ button { font-family: inherit; font-size: inherit; color: inherit; background: n
 .empty-actions { display: flex; gap: 10px; justify-content: center; }
 .recent-wrap { margin-top: 30px; text-align: left; }
 .recent-title { font-size: 10.5px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin-bottom: 8px; padding-left: 4px; }
-.recent-list { display: flex; flex-direction: column; gap: 2px; }
+.recent-list { display: flex; flex-direction: column; gap: 4px; }
 .recent-item {
-  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; cursor: pointer;
+  display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 10px; cursor: pointer;
   color: var(--text-dim); text-align: left; width: 100%;
+  border: 1px solid transparent;
 }
-.recent-item:hover { background: var(--panel-2); color: var(--text); }
+.recent-item:hover { background: var(--panel-2); border-color: var(--line); color: var(--text); }
+/* The preview: first page of the project's last build, or an empty page shape. */
+.recent-thumb {
+  width: 46px; height: 60px; flex: none; border-radius: 4px; overflow: hidden;
+  background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); position: relative;
+  display: flex; align-items: center; justify-content: center;
+}
+[data-theme="light"] .recent-thumb { box-shadow: 0 1px 3px rgba(20,25,40,.18); }
+.recent-thumb-img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
+.recent-thumb.empty { background: var(--panel-3); box-shadow: none; border: 1px dashed var(--line); }
+.recent-thumb.empty::after { content: ""; width: 12px; height: 16px; border-radius: 2px; border: 1px solid var(--muted); opacity: .5; }
+.recent-thumb .thumb-wait { width: 12px; height: 12px; border-radius: 50%; border: 1.4px solid var(--line); border-top-color: var(--accent); animation: spin .7s linear infinite; }
+.recent-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .recent-item .rn { font-weight: 550; }
-.recent-item .rp { font-family: var(--mono); font-size: 10.5px; color: var(--muted); margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 62%; }
+.recent-item .rp { font-family: var(--mono); font-size: 10.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.recent-meta { flex: none; color: var(--muted); font-size: 10px; }
+#btn-home { display: inline-flex; }
 .empty-hint { margin-top: 26px; color: var(--muted); font-size: 11px; }
 kbd {
   font-family: var(--mono); font-size: 10.5px; padding: 1px 5px; border-radius: 4px;
@@ -731,6 +747,8 @@ body.dragging-files .tree-row.drop-target { box-shadow: inset 0 0 0 2px var(--ac
   .recent-wrap { margin-top: 22px; }
   /* project roots are noise in a 390px row — the name is the choice */
   .recent-item .rp { display: none; }
+  .recent-thumb { width: 40px; height: 52px; }
+  .recent-meta { display: none; }
   /* nothing to switch to before a project is open */
   #app.no-project #pane-switch { display: none; }
 

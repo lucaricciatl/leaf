@@ -93,6 +93,10 @@ have installed (`latexmk` + `synctex`).
 **Project**
 - Open button (⌘O), recent projects, Close Project; unsaved edits are flushed before
   switching, so nothing is lost when you hop between papers.
+- Back to the list from anywhere: the house button in the top bar, `⌘⇧O`, or
+  All Projects in the project menu. The list shows each project's first page — the
+  preview of its last build — with the page count, or "no PDF yet" if it has never
+  compiled.
 - Starting Leaf lands on the project picker (Open / New / recently opened) instead
   of reopening whatever was open last time. An explicit path — `leaf /path/to/project`,
   `LEAF_OPEN_PATH=/path`, or opening a folder with the app — still goes straight in.
@@ -142,6 +146,7 @@ session cannot rewrite the desktop window.
 | `⌘S` | Save (autosave is on anyway) |
 | `⌘⇧J` | Jump to the PDF at the cursor (SyncTeX) |
 | `⌘O` | Open project |
+| `⌘⇧O` | All projects (back to the list) |
 | `⌘⇧N` | New project |
 | `⌘B` | Toggle sidebar |
 | `⌘⇧P` | Toggle PDF pane |

@@ -1,6 +1,6 @@
 // Leaf — application shell: projects, tabs, compile loop, outline, sync.
 import { createEditor, setCompletionContext } from './editor.js';
-import { PdfView } from './pdfview.js';
+import { PdfView, renderThumb } from './pdfview.js';
 import { buildOutline, collectLabels, collectCitations, documentWords } from './tex.js';
 
 // The browser build gets its `window.leaf` from a shim (/webapi.js) served next
@@ -48,6 +48,9 @@ const S = {
   engine: 'auto',
   expanded: new Set(),
   recents: [],
+  projectMeta: {},
+  thumbs: new Map(),
+  thumbsBusy: false,
   timers: {},
   swapping: false,
   gen: 0,
@@ -418,6 +421,7 @@ function debounce(key, ms, fn) {
   const st = await api.state.get();
   S.settings = { ...S.settings, ...(st.settings || {}) };
   S.recents = st.recents || [];
+  S.projectMeta = st.projects || {};
   try {
     S.version = api.version ? String((await api.version()) || '') : '';
   } catch (_) { S.version = ''; }
@@ -575,18 +579,76 @@ function renderRecents() {
   for (const p of S.recents.slice(0, 6)) {
     const b = document.createElement('button');
     b.className = 'recent-item';
-    b.innerHTML = '<span class="rn"></span><span class="rp"></span>';
+    b.innerHTML = '<span class="recent-thumb"><span class="thumb-wait"></span></span>'
+      + '<span class="recent-body"><span class="rn"></span><span class="rp"></span></span>'
+      + '<span class="recent-meta mono"></span>';
     b.querySelector('.rn').textContent = p.split('/').pop();
-    // The name is already on the left; show the folder it lives in. The raw path
-    // was rendered right-to-left to keep its tail visible, which reordered the
-    // slashes into something unreadable ("welcome/root/leaf-projects/welcome").
     const folder = dirOf(p);
+    b.dataset.root = p;
+    // The name is on the left; show the folder it lives in plus whatever we know
+    // about the build (page count, or that it has none yet).
     b.querySelector('.rp').textContent = folder || '/';
     b.title = p;
+    const t = S.thumbs.get(p);
+    if (t) paintThumb(b, t);
     b.addEventListener('click', async () => {
       try { await openProject(await api.openProject(p)); } catch (e) { toast('Cannot open: ' + e.message); }
     });
     list.appendChild(b);
+  }
+  loadThumbs();
+}
+
+function paintThumb(card, t) {
+  const slot = card.querySelector('.recent-thumb');
+  const meta = card.querySelector('.recent-meta');
+  if (!slot) return;
+  if (t.url) {
+    const img = document.createElement('img');
+    img.className = 'recent-thumb-img';
+    img.alt = '';
+    img.src = t.url;
+    slot.classList.remove('empty');
+    slot.replaceChildren(img);
+    meta.textContent = t.pages ? `${t.pages} page${t.pages === 1 ? '' : 's'}` : '';
+  } else {
+    slot.classList.add('empty');
+    slot.replaceChildren();
+    meta.textContent = 'no PDF yet';
+  }
+}
+
+// First page of each recent project's last build, filled in one at a time and
+// cached for the session: these are previews, not a compile.
+async function loadThumbs() {
+  // Previews belong to the project list; while a project is open there is nothing
+  // to draw them into, and opening one must not read every other build.
+  if (S.thumbsBusy || S.root) return;
+  S.thumbsBusy = true;
+  try {
+    for (const root of S.recents.slice(0, 6)) {
+      if (S.thumbs.has(root)) continue;
+      const thumb = await thumbFor(root);
+      S.thumbs.set(root, thumb);
+      const card = document.querySelector('.recent-item[data-root="' + CSS.escape(root) + '"]');
+      if (card) paintThumb(card, thumb);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  } finally {
+    S.thumbsBusy = false;
+  }
+}
+
+async function thumbFor(root) {
+  const main = (S.projectMeta[root] || {}).mainFile;
+  if (!main) return { url: null, pages: 0 };
+  try {
+    const { bytes } = await api.pdf(root, '.leaf-build/' + stem(main) + '.pdf');
+    if (!bytes || !bytes.length) return { url: null, pages: 0 };
+    const t = await renderThumb(bytes, { width: 96, dpr: 2 });
+    return { url: t.url, pages: t.pages };
+  } catch (_) {
+    return { url: null, pages: 0 };      // never compiled, or the build is gone
   }
 }
 
@@ -598,6 +660,11 @@ async function openProject(project) {
   const gen = ++S.gen;
   S.root = project.root;
   S.name = project.name;
+  // Opening a project by any route (menu, drag, CLI path) makes it recent — the
+  // list on the start page is what you navigate by, so it has to know about it.
+  S.recents = [project.root, ...S.recents.filter((p) => p !== project.root)].slice(0, 12);
+  S.projectMeta[project.root] = { ...(S.projectMeta[project.root] || {}), mainFile: project.mainFile };
+  renderRecents();
   S.mainFile = project.mainFile;
   S.files = project.files;
   S.fileList = flattenFiles(project.files);
@@ -1601,6 +1668,8 @@ async function compile({ auto = false, first = false } = {}) {
     S.pdfRel = res.pdfRel;
     const ok = await tryLoadPdf();
     if (!ok) await tryLoadPdf();
+    // The build changed: the project list's preview of this project is stale.
+    S.thumbs.delete(S.root);
   }
   if (res.alias && !S.aliasHinted && !auto) {
     // say it once: the compiled file is a copy, the document itself is untouched
@@ -1712,6 +1781,7 @@ function wireUI() {
     ];
     if (S.root) {
       items.push({ sep: true });
+      items.push({ label: 'All Projects', key: '⇧⌘O', run: closeProject });
       items.push({ label: 'Export Project as ZIP…', key: '⇧⌥E', run: exportProject });
       items.push({ label: 'Export PDF…', key: '⇧⌥D', run: exportPdf });
       items.push({ sep: true });
@@ -1746,6 +1816,8 @@ function wireUI() {
   }
   $('#btn-export-project').addEventListener('click', exportProject);
   $('#btn-export-pdf').addEventListener('click', exportPdf);
+  // Back to the project list, from anywhere in a project.
+  $('#btn-home').addEventListener('click', () => closeProject());
   $('#btn-tree-refresh').addEventListener('click', rescan);
   $('#btn-new-file').addEventListener('click', () => newEntry('file'));
   $('#btn-new-folder').addEventListener('click', () => newEntry('dir'));
@@ -1980,6 +2052,14 @@ function wireUI() {
       else if (k === ',' || e.key === ',') { e.preventDefault(); showModal('modal-settings'); }
       else if (e.key === 'Enter') { e.preventDefault(); compile({}); }
     } else if (k === 'p') { e.preventDefault(); togglePdf(); }
+  });
+  // ⌘⇧O (all projects) has no menu item either: bind it for both builds.
+  window.addEventListener('keydown', (e) => {
+    if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey) return;
+    if ((e.key || '').toLowerCase() !== 'o') return;
+    if (!S.root) return;
+    e.preventDefault();
+    closeProject();
   });
   // ⌥⌘M / ⌥⌘C / ⌥⌘P (margin note, comment, package) in the browser build.
   if (typeof api.pathForFile !== 'function') {

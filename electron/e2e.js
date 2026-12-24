@@ -657,6 +657,34 @@ async function run(win, { project }) {
   await sleep(300);
   await shot('05-final');
 
+  // ---------------------------------------------------- project list/home --
+  // Back to the list from inside a project, and the list's previews.
+  const home = await js(`(async()=>{const d=window.__leafDebug;
+    const fixture=d.S.root;
+    d.closeProject();
+    const waitFor=(fn,ms=8000)=>new Promise(res=>{const t0=Date.now();(function tick(){
+      const v=fn(); if(v){res(v);return;} if(Date.now()-t0>ms){res(null);return;} setTimeout(tick,150);})();});
+    const card=await waitFor(()=>document.querySelector('.recent-item[data-root="'+fixture+'"]'));
+    const img=card && await waitFor(()=>card.querySelector('.recent-thumb-img'), 12000);
+    const meta=card ? card.querySelector('.recent-meta').textContent : null;
+    const homeHidden=document.getElementById('app').classList.contains('no-project')
+      && getComputedStyle(document.getElementById('btn-home')).display==='none';
+    if(card) card.click();
+    await waitFor(()=>d.S.root===fixture, 15000);
+    const homeVisible=getComputedStyle(document.getElementById('btn-home')).display!=='none';
+    document.getElementById('btn-home').click();
+    await waitFor(()=>!d.S.root, 5000);
+    const backOnList=document.getElementById('app').classList.contains('no-project');
+    // leave the fixture open for the cases that follow
+    const again=document.querySelector('.recent-item[data-root="'+fixture+'"]');
+    if(again) again.click();
+    await waitFor(()=>d.S.root===fixture, 15000);
+    return { card:!!card, thumb: img ? img.src.slice(0,22) : null, meta, homeHidden, homeVisible, backOnList, reopened: d.S.root===fixture }; })()`);
+  add('a recent project shows a page preview from its last build',
+    home.card === true && home.thumb === 'data:image/png;base64,' && /\bpage/.test(home.meta || ''), home);
+  add('home returns to the project list, where the home button hides',
+    home.homeHidden === true && home.homeVisible === true && home.backOnList === true && home.reopened === true, home);
+
   // ---------------------------------------------------------------- export --
   // Desktop export runs through a save dialog; stub it so preload → IPC → zip
   // runs for real against the fixture project.
