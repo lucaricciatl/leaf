@@ -97,6 +97,10 @@ have installed (`latexmk` + `synctex`).
   All Projects in the project menu. The list shows each project's first page — the
   preview of its last build — with the page count, or "no PDF yet" if it has never
   compiled.
+- Rename a project: **Rename Project…** in the project menu, or right-click
+  (long-press) its card in the list. That renames the folder it lives in, carries
+  the saved settings and recent entry with it, and reopens the project (open tabs
+  included) at the new path. Names with `/`, `:` and friends are refused.
 - Starting Leaf lands on the project picker (Open / New / recently opened) instead
   of reopening whatever was open last time. An explicit path — `leaf /path/to/project`,
   `LEAF_OPEN_PATH=/path`, or opening a folder with the app — still goes straight in.

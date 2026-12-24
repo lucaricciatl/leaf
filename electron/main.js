@@ -11,6 +11,7 @@ const { scaffold } = require('./scaffold');
 const assets = require('./assets');
 const texrefs = require('./texrefs');
 const exp = require('./export');
+const proj = require('./projectdir');
 
 // Keep development/test state isolated from the installed app's real state.
 if (!app.isPackaged) {
@@ -328,6 +329,18 @@ ipcMain.handle('project:open', async (_e, p) => {
 
 ipcMain.handle('project:rescan', async (_e, { root }) => ({ files: await scanDir(root, '') }));
 
+// Rename the project folder and carry everything that keys off the old path:
+// per-project settings, the recent entry, then reopen at the new location.
+ipcMain.handle('project:rename', async (_e, { root, name }) => {
+  const { root: dest, renamed, from } = await proj.renameProjectDir(root, name);
+  if (renamed) {
+    if (state.projects[from]) { state.projects[dest] = state.projects[from]; delete state.projects[from]; }
+    state.recents = state.recents.map((p) => (p === from ? dest : (p.startsWith(from + path.sep) ? dest + p.slice(from.length) : p)));
+    saveState();
+  }
+  return openProject(dest);
+});
+
 ipcMain.handle('project:set-main', async (_e, { root, mainFile }) => {
   state.projects[root] = { ...(state.projects[root] || {}), mainFile };
   saveState();
@@ -428,8 +441,12 @@ ipcMain.handle('assets:upload', async (_e, { root, dest, files }) => {
 });
 
 ipcMain.handle('project:compile', async (_e, opts) => {
+  const root = safeJoin(String((opts && opts.root) || ''), '');
+  // A stale compile (the folder was renamed or removed under it) must not
+  // recreate the project directory through .leaf-build.
+  if (!fss.existsSync(root) || !fss.statSync(root).isDirectory()) throw new Error('not found: ' + root);
   tex.killRunning();
-  return tex.runCompile(opts);
+  return tex.runCompile({ ...opts, root });
 });
 
 ipcMain.handle('pdf:load', async (_e, { root, pdfRel }) => {

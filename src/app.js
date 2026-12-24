@@ -570,6 +570,62 @@ function syncExportButtons() {
   if (b) b.title = pdf ? 'Export the compiled PDF (⇧⌥D)' : 'Compile first — nothing to export yet';
 }
 
+// Anything debounced (autosave, auto-compile, symbols) is aimed at the project
+// that is open right now, and so is a compile that is already running. A project
+// rename pulls the folder out from under all of them.
+function cancelPendingWork() {
+  for (const k of Object.keys(S.timers)) { clearTimeout(S.timers[k]); delete S.timers[k]; }
+  S.compileToken++;
+  S.gen++;
+}
+
+// ------------------------------------------------------------ rename -- */
+// Rename a project = rename its folder. If it is the project that is on screen,
+// the app reopens it at the new path, so the root document, tabs and build keep
+// working; from the list, the card is simply relabelled.
+async function renameProject(root = S.root, currentName = S.name) {
+  const target = root || S.root;
+  if (!target) { toast('Open a project first'); return null; }
+  const was = currentName || base(target);
+  const typed = await askText('Rename project', was);
+  const clean = String(typed || '').trim();
+  if (!clean || clean === was) return null;
+  const isOpen = S.root === target;
+  const wasActive = S.activeTab;
+  try {
+    if (isOpen) { await saveActive(); cancelPendingWork(); }
+    const project = await api.renameProject(target, clean);
+    if (!project) return null;
+    if (isOpen) {
+      // The old folder is gone: stop any save aimed at it before reopening.
+      S.root = null;
+      await openProject(project);
+      if (wasActive && wasActive !== project.mainFile) {
+        try { await openFile(wasActive); } catch (_) {}
+      }
+    }
+    // The old path must not linger in memory as a card that opens nothing.
+    S.recents = [project.root, ...S.recents.filter((p) => p !== target && p !== project.root)].slice(0, 12);
+    if (S.projectMeta[target]) { S.projectMeta[project.root] = S.projectMeta[target]; delete S.projectMeta[target]; }
+    S.projectMeta[project.root] = { ...(S.projectMeta[project.root] || {}), mainFile: project.mainFile };
+    S.thumbs.delete(target);
+    renderRecents();
+    toast('Renamed to ' + project.name);
+    return project;
+  } catch (e) {
+    toast('Cannot rename: ' + exportError(e), 4200);
+    return null;
+  }
+}
+
+function showProjectCardMenu(root, x, y) {
+  showMenu(x, y, [
+    { label: 'Open', run: async () => { try { await openProject(await api.openProject(root)); } catch (e) { toast('Cannot open: ' + e.message); } } },
+    { sep: true },
+    { label: 'Rename Project…', run: () => renameProject(root, base(root)) },
+  ]);
+}
+
 function renderRecents() {
   const wrap = $('#recent-wrap');
   const list = $('#recent-list');
@@ -594,6 +650,9 @@ function renderRecents() {
     b.addEventListener('click', async () => {
       try { await openProject(await api.openProject(p)); } catch (e) { toast('Cannot open: ' + e.message); }
     });
+    // Right-click (or long-press on a phone) a card to rename the project.
+    b.addEventListener('contextmenu', (e) => { e.preventDefault(); showProjectCardMenu(p, e.clientX, e.clientY); });
+    bindLongPress(b, (x, y) => showProjectCardMenu(p, x, y));
     list.appendChild(b);
   }
   loadThumbs();
@@ -1852,6 +1911,7 @@ function wireUI() {
     ];
     if (S.root) {
       items.push({ sep: true });
+      items.push({ label: 'Rename Project…', run: () => renameProject() });
       items.push({ label: 'All Projects', key: '⇧⌘O', run: closeProject });
       items.push({ label: 'Export Project as ZIP…', key: '⇧⌥E', run: exportProject });
       items.push({ label: 'Export PDF…', key: '⇧⌥D', run: exportPdf });
@@ -2498,6 +2558,6 @@ window.__leafDebug = {
   setRoot, renderMainChip, renameFile,
   setPane, applyLayout, isCompact, toggleSidebar, togglePdf, closeSidebar,
   exportProject, exportPdf, syncExportButtons, newEntry,
-  moveEntry, showMoveMenu,
+  moveEntry, showMoveMenu, renameProject, showProjectCardMenu,
   applyDiagnostics, diagnosticsFor, gotoFirstError,
 };

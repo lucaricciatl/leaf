@@ -274,6 +274,45 @@ async function run(win, { project }) {
   add('a folder cannot be moved into itself',
     moved.intoSelf === false, { intoSelf: moved.intoSelf });
 
+  // -------------------------------------------------------------- rename ----
+  // Renaming the project = renaming its folder; the app reopens it there and the
+  // saved state (recents, per-project settings) has to follow.
+  const RENAME_HELPER = `const renameVia = async (to) => {
+    const d = window.__leafDebug;
+    const before = d.S.root;
+    d.renameProject();
+    await new Promise((r) => setTimeout(r, 250));
+    const inp = [...document.querySelectorAll('.modal-backdrop .modal input')].pop();
+    const ok = [...document.querySelectorAll('[data-ok]')].pop();
+    if (!inp || !ok) return { error: 'no prompt' };
+    inp.value = to;
+    ok.click();
+    const t0 = Date.now();
+    while (Date.now() - t0 < 25000 && d.S.root === before) await new Promise((r) => setTimeout(r, 150));
+    return { root: d.S.root, name: d.S.name, tabs: d.S.tabs.map((t) => t.path), main: d.S.mainFile };
+  };`;
+  const fixtureBase = path.basename(fixture);
+  const renamed = await js(`(async()=>{${RENAME_HELPER}
+    return await renameVia(${JSON.stringify(fixtureBase + '-renamed')}); })()`);
+  await sleep(400);
+  const stateAfter = JSON.parse(fss.readFileSync(path.join(app.getPath('userData'), 'leaf-state.json'), 'utf8'));
+  add('renaming the project renames its folder and reopens it there',
+    renamed.root === fixture + '-renamed' && renamed.name === fixtureBase + '-renamed'
+      && fss.existsSync(renamed.root) && !fss.existsSync(fixture), renamed);
+  add('the saved state follows the project to its new path',
+    (stateAfter.recents || []).includes(fixture + '-renamed')
+      && !(stateAfter.recents || []).includes(fixture)
+      && !!stateAfter.projects[fixture + '-renamed'] && !stateAfter.projects[fixture],
+    { recents: (stateAfter.recents || []).slice(0, 3) });
+  const compiledAfter = await js(`(async()=>{const d=window.__leafDebug;
+    await d.compile({ auto: false });
+    return { ok: !!(d.S.lastCompile||{}).ok, pdf: d.S.pdfRel, problems: d.S.problems.length }; })()`);
+  add('the renamed project still compiles', compiledAfter.ok === true, compiledAfter);
+  const back = await js(`(async()=>{${RENAME_HELPER}
+    return await renameVia(${JSON.stringify(fixtureBase)}); })()`);
+  add('renaming back leaves the project where it started',
+    back.root === fixture && fss.existsSync(fixture) && !fss.existsSync(fixture + '-renamed'), back);
+
   // ---------------------------------------------------------------- assets --
   // Files dropped on Leaf are imported with the same IPC the open dialog uses.
   const dropDir = await fs.mkdtemp(path.join(os.tmpdir(), 'leaf-drop-'));
