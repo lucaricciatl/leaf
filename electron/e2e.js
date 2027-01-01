@@ -736,6 +736,15 @@ async function run(win, { project }) {
     const card=await waitFor(()=>document.querySelector('.recent-item[data-root="'+fixture+'"]'));
     const img=card && await waitFor(()=>card.querySelector('.recent-thumb-img'), 12000);
     const meta=card ? card.querySelector('.recent-meta').textContent : null;
+    // Every preview must sit inside its own row: a bare `.empty`/overlay class on
+    // the thumbnail offsets it 46px down over the next project.
+    const rows=[...document.querySelectorAll('.recent-item')].map(r=>{
+      const rb=r.getBoundingClientRect(), tb=r.querySelector('.recent-thumb').getBoundingClientRect();
+      return { h: Math.round(rb.height),
+        inside: tb.top>=rb.top-0.5 && tb.bottom<=rb.bottom+0.5,
+        centered: Math.abs((tb.top+tb.bottom)/2-(rb.top+rb.bottom)/2)<2 };});
+    const geom={ rows:rows.length, heights:[...new Set(rows.map(r=>r.h))],
+      allInside: rows.every(r=>r.inside), allCentered: rows.every(r=>r.centered) };
     const homeHidden=document.getElementById('app').classList.contains('no-project')
       && getComputedStyle(document.getElementById('btn-home')).display==='none';
     if(card) card.click();
@@ -748,9 +757,12 @@ async function run(win, { project }) {
     const again=document.querySelector('.recent-item[data-root="'+fixture+'"]');
     if(again) again.click();
     await waitFor(()=>d.S.root===fixture, 15000);
-    return { card:!!card, thumb: img ? img.src.slice(0,22) : null, meta, homeHidden, homeVisible, backOnList, reopened: d.S.root===fixture }; })()`);
+    return { card:!!card, thumb: img ? img.src.slice(0,22) : null, meta, geom, homeHidden, homeVisible, backOnList, reopened: d.S.root===fixture }; })()`);
   add('a recent project shows a page preview from its last build',
     home.card === true && home.thumb === 'data:image/png;base64,' && /\bpage/.test(home.meta || ''), home);
+  add('every project card keeps its preview inside its own row',
+    home.geom.rows > 0 && home.geom.allInside === true && home.geom.allCentered === true
+    && home.geom.heights.length === 1, home.geom);
   add('home returns to the project list, where the home button hides',
     home.homeHidden === true && home.homeVisible === true && home.backOnList === true && home.reopened === true, home);
 

@@ -392,13 +392,20 @@ body.dragging-row .tree-row[data-dir] { outline: 1px dashed var(--line); }
 }
 [data-theme="light"] .recent-thumb { box-shadow: 0 1px 3px rgba(20,25,40,.18); }
 .recent-thumb-img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
-.recent-thumb.empty { background: var(--panel-3); box-shadow: none; border: 1px dashed var(--line); }
-.recent-thumb.empty::after { content: ""; width: 12px; height: 16px; border-radius: 2px; border: 1px solid var(--muted); opacity: .5; }
+/* State is `is-empty`, never `empty`: a bare `.empty` matches the start-page
+   overlay (`position: absolute; inset: 46px 0 26px 0; z-index: 20`), which shoves
+   a no-build thumbnail 46px down over the next row. */
+.recent-thumb.is-empty { background: var(--panel-3); box-shadow: none; border: 1px dashed var(--line); }
+.recent-thumb.is-empty::after { content: ""; width: 12px; height: 16px; border-radius: 2px; border: 1px solid var(--muted); opacity: .5; }
 .recent-thumb .thumb-wait { width: 12px; height: 12px; border-radius: 50%; border: 1.4px solid var(--line); border-top-color: var(--accent); animation: spin .7s linear infinite; }
 .recent-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
-.recent-item .rn { font-weight: 550; }
+/* One line each: a wrapped name makes rows different heights and drops the page
+   count into the middle of the block, so nothing lines up across the list. The
+   full name is on the row's title attribute. */
+.recent-item .rn { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-item .rp { font-family: var(--mono); font-size: 10.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.recent-meta { flex: none; color: var(--muted); font-size: 10px; }
+/* Sit the count on the name's line, not on the centre of the whole block. */
+.recent-meta { flex: none; color: var(--muted); font-size: 10px; align-self: flex-start; margin-top: 16px; }
 #btn-home { display: inline-flex; }
 .empty-hint { margin-top: 26px; color: var(--muted); font-size: 11px; }
 kbd {

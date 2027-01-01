@@ -105,6 +105,29 @@ function pdfPathFor(root, mainFile) {
   return path.join(root, '.leaf-build', path.basename(mainFile).replace(/\.tex$/i, '') + '.pdf');
 }
 
+// Every compile starts from an empty build folder. A build is derived data, and
+// leaving the previous one in place makes a failed run look current: the stale
+// PDF, its log and latexmk's database would still be there while the errors on
+// screen belong to a run that never produced a PDF. It also keeps a renamed root
+// document from leaving two PDFs in .leaf-build/ for the preview to pick from.
+// The cost is a full multi-pass build each time instead of latexmk's incremental
+// one; correctness of what the preview shows is worth it.
+// `.leaf-build/conflicts/` is not build output — the web host parks copies of
+// files a save was about to overwrite there — so it survives the sweep.
+const KEEP_IN_BUILD = new Set(['conflicts']);
+
+async function cleanBuildDir(root) {
+  const outDir = path.join(root, '.leaf-build');
+  killRunning();
+  let entries = [];
+  try { entries = await fs.readdir(outDir, { withFileTypes: true }); } catch (_) {}
+  await Promise.all(entries
+    .filter((e) => !KEEP_IN_BUILD.has(e.name))
+    .map((e) => fs.rm(path.join(outDir, e.name), { recursive: true, force: true }).catch(() => {})));
+  await fs.mkdir(outDir, { recursive: true });
+  return outDir;
+}
+
 // ---------------------------------------------------------------------------
 // TeX cannot open a file whose name contains a run of spaces (kpathsea folds
 // "a  b.tex" to "a b.tex") or that starts/ends with a space — a plain
@@ -144,8 +167,7 @@ async function unsafeNamedFiles(root, depth = 0, rel = '', acc = []) {
 }
 
 async function runCompile({ root, mainFile, engine }) {
-  const outDir = path.join(root, '.leaf-build');
-  await fs.mkdir(outDir, { recursive: true });
+  const outDir = await cleanBuildDir(root);
   const chosen = detectEngine(engine, mainFile, root);
   const flag = chosen === 'xelatex' ? '-xelatex' : chosen === 'lualatex' ? '-lualatex' : '-pdf';
   const pdfAbs = pdfPathFor(root, mainFile);

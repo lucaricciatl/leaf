@@ -644,7 +644,8 @@ function renderRecents() {
     // The name is on the left; show the folder it lives in plus whatever we know
     // about the build (page count, or that it has none yet).
     b.querySelector('.rp').textContent = folder || '/';
-    b.title = p;
+    // The name is clamped to one line, so keep the whole thing reachable.
+    b.title = b.querySelector('.rn').textContent + '\n' + p;
     const t = S.thumbs.get(p);
     if (t) paintThumb(b, t);
     b.addEventListener('click', async () => {
@@ -667,11 +668,11 @@ function paintThumb(card, t) {
     img.className = 'recent-thumb-img';
     img.alt = '';
     img.src = t.url;
-    slot.classList.remove('empty');
+    slot.classList.remove('is-empty');
     slot.replaceChildren(img);
     meta.textContent = t.pages ? `${t.pages} page${t.pages === 1 ? '' : 's'}` : '';
   } else {
-    slot.classList.add('empty');
+    slot.classList.add('is-empty');
     slot.replaceChildren();
     meta.textContent = 'no PDF yet';
   }
