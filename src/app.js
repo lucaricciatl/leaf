@@ -37,7 +37,7 @@ const S = {
   tabs: [], activeTab: null, contents: new Map(),
   pdfRel: null, pdfPages: 0, currentPage: 1,
   previewPath: null,
-  compiling: false, compileToken: 0, lastCompile: null, mainAlias: null, aliasHinted: false,
+  compiling: false, compileToken: 0, lastCompile: null, mainAlias: null, aliasHinted: false, sweptHinted: false,
   problems: [], log: '',
   outline: [], labels: [], citations: [], words: 0, comments: [],
   settings: {
@@ -1836,6 +1836,13 @@ async function compile({ auto = false, first = false } = {}) {
     // say it once: the compiled file is a copy, the document itself is untouched
     S.aliasHinted = true;
     toast('TeX cannot open names with repeated spaces — compiling a copy of the root document');
+  }
+  if (res.swept && res.swept.length && !S.sweptHinted) {
+    // Sidecars left beside the document are read instead of the ones the build
+    // writes, so they are moved out of the way — say where they went, once.
+    S.sweptHinted = true;
+    const n = res.swept.length;
+    toast(`Moved ${n} stale LaTeX file${n === 1 ? '' : 's'} out of the project root (kept in .leaf-build/stale/)`, 3600);
   }
   S.compiling = false;
   setCompilingUI(false);
