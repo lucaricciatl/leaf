@@ -22,14 +22,24 @@ have installed (`latexmk` + `synctex`).
 - Multi-file projects, tabs, drag-resizable panes, autosave.
 
 **Compiling**
-- `latexmk` in `.leaf-build/`, incremental, cancellable; compile on idle
+- `latexmk` in a freshly emptied `.leaf-build/`, cancellable; compile on idle
   (debounced), on `⌘⏎`, or on save.
 - Engine per project: `pdflatex`, `xelatex`, `lualatex`, or `auto`
   (honours `% !TEX program = …` and picks xelatex when `fontspec` is loaded).
+- Sidecar files (`.aux`, `.bcf`, `.bbl`, `.blg`, `.out`, `.fdb_latexmk`, …) left
+  beside the document are moved into `.leaf-build/stale/` before the run: TeX
+  resolves those names against the project root too, so a stale copy would be read
+  instead of the one the build just wrote. The compiled `.pdf` is left alone.
+- Source files are checked for bytes TeX cannot read (NUL, DEL, control bytes,
+  invalid UTF-8) before the engine runs, so a damaged or re-encoded file is
+  reported at its own line — not as "Text line contains an invalid character" in a
+  generated `.aux`. A failure that points inside the build folder is retried once
+  on a clean folder, then explained in Problems against the document.
 - Compiler log parsed into Problems with file:line — click a row to jump to it.
 - BibLaTeX works in a single compile: biber runs inside the same latexmk pass, and
   Problems are read from the final engine pass, so a build that resolved its
-  citations does not report "Citation undefined" from an earlier pass.
+  citations does not report "Citation undefined" from an earlier pass. biber and
+  bibtex failures are quoted from the `.blg`, not just "See file main.blg".
 - Full raw log one click away.
 
 **Preview**

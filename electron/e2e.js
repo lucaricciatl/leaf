@@ -736,7 +736,7 @@ async function run(win, { project }) {
     const card=await waitFor(()=>document.querySelector('.recent-item[data-root="'+fixture+'"]'));
     const img=card && await waitFor(()=>card.querySelector('.recent-thumb-img'), 12000);
     const meta=card ? card.querySelector('.recent-meta').textContent : null;
-    // Every preview must sit inside its own row: a bare `.empty`/overlay class on
+    // Every preview must sit inside its own row: a bare .empty/overlay class on
     // the thumbnail offsets it 46px down over the next project.
     const rows=[...document.querySelectorAll('.recent-item')].map(r=>{
       const rb=r.getBoundingClientRect(), tb=r.querySelector('.recent-thumb').getBoundingClientRect();
