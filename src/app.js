@@ -1634,9 +1634,18 @@ async function saveActive() {
   try {
     await api.write(S.root, tab.path, tab.text);
     tab.dirty = false;
+    S.saveError = null;
     renderTabs();
     if (tab.path === S.mainFile) debounce('symbols', 250, refreshSymbols);
-  } catch (e) { toast('Save failed: ' + e.message); }
+  } catch (e) {
+    // Autosave fires after every burst of typing: say it once, not once per pause.
+    const msg = 'Save failed: ' + e.message;
+    if (S.saveError !== msg || Date.now() - (S.saveErrorAt || 0) > 8000) {
+      S.saveError = msg;
+      S.saveErrorAt = Date.now();
+      toast(msg);
+    }
+  }
 }
 
 function updateStatusFile() {
