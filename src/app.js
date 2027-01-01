@@ -671,6 +671,12 @@ function paintThumb(card, t) {
     slot.classList.remove('is-empty');
     slot.replaceChildren(img);
     meta.textContent = t.pages ? `${t.pages} page${t.pages === 1 ? '' : 's'}` : '';
+  } else if (t.retry) {
+    // The build exists but could not be read/rendered this time (a compile is
+    // rewriting it). Do not claim there is no PDF, and do not cache the failure.
+    slot.classList.add('is-empty');
+    slot.replaceChildren();
+    meta.textContent = 'preview unavailable';
   } else {
     slot.classList.add('is-empty');
     slot.replaceChildren();
@@ -689,7 +695,9 @@ async function loadThumbs() {
     for (const root of S.recents.slice(0, 6)) {
       if (S.thumbs.has(root)) continue;
       const thumb = await thumbFor(root);
-      S.thumbs.set(root, thumb);
+      // A failure to read or render is not an answer: leave it uncached so the
+      // next visit to the list tries again instead of showing "no PDF" forever.
+      if (!thumb.retry) S.thumbs.set(root, thumb);
       const card = document.querySelector('.recent-item[data-root="' + CSS.escape(root) + '"]');
       if (card) paintThumb(card, thumb);
       await new Promise((r) => setTimeout(r, 20));
@@ -702,13 +710,26 @@ async function loadThumbs() {
 async function thumbFor(root) {
   const main = (S.projectMeta[root] || {}).mainFile;
   if (!main) return { url: null, pages: 0 };
+  const rel = '.leaf-build/' + stem(main) + '.pdf';
+  let bytes = null;
   try {
-    const { bytes } = await api.pdf(root, '.leaf-build/' + stem(main) + '.pdf');
-    if (!bytes || !bytes.length) return { url: null, pages: 0 };
-    const t = await renderThumb(bytes, { width: 96, dpr: 2 });
-    return { url: t.url, pages: t.pages };
+    ({ bytes } = await api.pdf(root, rel));
   } catch (_) {
     return { url: null, pages: 0 };      // never compiled, or the build is gone
+  }
+  if (!bytes || !bytes.length) return { url: null, pages: 0 };
+  // A compile rewrites the PDF in place, so a read can land mid-write and hand
+  // PDF.js a truncated file. Re-read once before deciding anything about it.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const t = await renderThumb(bytes, { width: 96, dpr: 2 });
+      return { url: t.url, pages: t.pages };
+    } catch (_) {
+      if (attempt) return { url: null, pages: 0, retry: true };
+      await new Promise((r) => setTimeout(r, 300));
+      try { ({ bytes } = await api.pdf(root, rel)); } catch (_) {}
+      if (!bytes || !bytes.length) return { url: null, pages: 0, retry: true };
+    }
   }
 }
 
